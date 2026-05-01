@@ -1,4 +1,4 @@
-import { Component, MarkdownRenderer, type App } from 'obsidian';
+import { Component, MarkdownRenderer, MarkdownView, type App } from 'obsidian';
 import type { Insight, InsightCategory } from '../types';
 import { jumpToPath } from './jumpTo';
 
@@ -16,23 +16,45 @@ export interface InsightCardOptions {
 	app: App;
 	notePath: string | null;
 	parent: Component;
-	dim?: boolean;
+	onDismiss: (id: string) => void;
 }
 
 export function renderInsightCard(container: HTMLElement, opts: InsightCardOptions): void {
-	const { insight, app, notePath, parent, dim } = opts;
+	const { insight, app, notePath, parent, onDismiss } = opts;
 	const card = container.createDiv({ cls: 'insights-card' });
 	card.dataset.category = insight.category;
-	if (dim) card.addClass('insights-card--dim');
+	card.dataset.id = insight.id;
+	if (insight.isNew) card.addClass('is-new');
+	if (insight.isUpdated) card.addClass('is-updated');
+	if (insight.stale) card.addClass('is-stale');
 
 	const header = card.createDiv({ cls: 'insights-card__header' });
 	header.createSpan({
 		cls: `insights-chip insights-chip--${insight.category}`,
 		text: CATEGORY_LABELS[insight.category],
 	});
-	header.createEl('span', {
+
+	const meta = header.createDiv({ cls: 'insights-card__meta' });
+	if (insight.anchorDriftScore > 0.2 && !insight.stale) {
+		meta.createSpan({
+			cls: 'insights-card__drift',
+			text: `drift ${Math.round(insight.anchorDriftScore * 100)}%`,
+			attr: { title: 'cited text has changed since the insight was written' },
+		});
+	}
+	meta.createSpan({
 		cls: 'insights-card__confidence',
 		text: `${Math.round(insight.confidence * 100)}%`,
+	});
+	const dismissBtn = meta.createEl('button', {
+		cls: 'insights-card__dismiss',
+		text: '✕',
+		attr: { title: 'dismiss this insight' },
+	});
+	dismissBtn.addEventListener('click', (evt) => {
+		evt.preventDefault();
+		evt.stopPropagation();
+		onDismiss(insight.id);
 	});
 
 	card.createDiv({ cls: 'insights-card__title', text: insight.title });
@@ -66,7 +88,22 @@ async function jumpFromInsight(
 	currentNotePath: string | null,
 ): Promise<void> {
 	const src = insight.source;
-	const path = src.kind === 'current-note' ? currentNotePath : src.path;
+	let path: string | null;
+	if (src.kind === 'current-note') {
+		path = currentNotePath && currentNotePath.length > 0 ? currentNotePath : null;
+		if (!path) {
+			let mdPath: string | null = null;
+			app.workspace.iterateAllLeaves((leaf) => {
+				if (mdPath) return;
+				if (leaf.view instanceof MarkdownView && leaf.view.file?.path) {
+					mdPath = leaf.view.file.path;
+				}
+			});
+			path = mdPath;
+		}
+	} else {
+		path = src.path;
+	}
 	if (!path) {
 		console.warn('[insights] jump: no path resolved for insight', insight);
 		return;

@@ -1,0 +1,63 @@
+import { tool } from 'ai';
+import { z } from 'zod';
+import { TFile, type App } from 'obsidian';
+
+export function getNoteMetadata(app: App) {
+	return tool({
+		description:
+			'Compact summary of a vault note: frontmatter, headings outline, tags, link counts, dates. Cheap orientation tool — use before deciding whether to read_note.',
+		parameters: z.object({
+			path: z.string(),
+		}),
+		execute: async ({ path }) => {
+			const file = app.vault.getAbstractFileByPath(path);
+			if (!(file instanceof TFile)) {
+				return { ok: false, error: `Not a file: ${path}` };
+			}
+			const cache = app.metadataCache.getFileCache(file);
+			const content = await app.vault.cachedRead(file);
+			const lineCount = content.split('\n').length;
+			const wordCount = content.trim().length === 0 ? 0 : content.trim().split(/\s+/).length;
+
+			const tags = new Set<string>();
+			for (const t of cache?.tags ?? []) tags.add(t.tag.replace(/^#/, ''));
+			const fmTags: unknown = cache?.frontmatter?.tags;
+			if (Array.isArray(fmTags)) for (const t of fmTags) tags.add(String(t).replace(/^#/, ''));
+			else if (typeof fmTags === 'string') tags.add(fmTags.replace(/^#/, ''));
+
+			const headings = (cache?.headings ?? []).map((h) => ({
+				level: h.level,
+				text: h.heading,
+				line: (h.position.start.line ?? 0) + 1,
+			}));
+
+			const incoming = countIncomingLinks(app, path);
+			const outgoing = (cache?.links ?? []).length + (cache?.embeds ?? []).length;
+
+			return {
+				ok: true,
+				path,
+				frontmatter: cache?.frontmatter ?? {},
+				headings,
+				tags: Array.from(tags),
+				wordCount,
+				lineCount,
+				incomingLinks: incoming,
+				outgoingLinks: outgoing,
+				createdAt: file.stat.ctime,
+				modifiedAt: file.stat.mtime,
+			};
+		},
+	});
+}
+
+function countIncomingLinks(app: App, target: string): number {
+	const resolved = app.metadataCache.resolvedLinks ?? {};
+	let count = 0;
+	for (const targets of Object.values(resolved)) {
+		if (targets && typeof targets === 'object' && target in targets) {
+			count += targets[target] ?? 0;
+		}
+	}
+	return count;
+}

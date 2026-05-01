@@ -7,9 +7,14 @@ interface BacklinksApi {
 	resolvedLinks: Record<string, Record<string, number>>;
 }
 
+interface LinkPos {
+	position?: { start: { line: number }; end: { line: number } };
+}
+
 export function listBacklinks(app: App) {
 	return tool({
-		description: 'List notes that link to a given vault path. Useful to discover related notes the user has already connected.',
+		description:
+			'List notes that link to a given vault path, with the surrounding line of each linkage. Reveals what the user has connected to this note from elsewhere.',
 		parameters: z.object({
 			path: z.string().describe('vault-relative markdown path'),
 		}),
@@ -18,33 +23,72 @@ export function listBacklinks(app: App) {
 			if (!(file instanceof TFile)) {
 				return { ok: false, error: `Not a file: ${path}` };
 			}
+
 			const cache = app.metadataCache as unknown as BacklinksApi;
-			const out: { path: string; count: number }[] = [];
+			const sources = new Map<string, number>();
+
 			try {
 				if (typeof cache.getBacklinksForFile === 'function') {
 					const result = cache.getBacklinksForFile(file);
 					const data = result?.data;
 					if (data instanceof Map) {
 						data.forEach((refs, p) => {
-							out.push({ path: p, count: Array.isArray(refs) ? refs.length : 1 });
+							sources.set(p, Array.isArray(refs) ? refs.length : 1);
 						});
 					} else if (data && typeof data === 'object') {
 						for (const [p, refs] of Object.entries(data)) {
-							out.push({ path: p, count: Array.isArray(refs) ? refs.length : 1 });
+							sources.set(p, Array.isArray(refs) ? refs.length : 1);
 						}
 					}
 				}
 			} catch {
-				// fall through to resolvedLinks walk
+				// fall through
 			}
-			if (out.length === 0) {
+
+			if (sources.size === 0) {
 				const links = cache.resolvedLinks ?? {};
 				for (const [source, targets] of Object.entries(links)) {
 					if (targets && typeof targets === 'object' && path in targets) {
-						out.push({ path: source, count: targets[path] ?? 1 });
+						sources.set(source, targets[path] ?? 1);
 					}
 				}
 			}
+
+			const out: Array<{
+				path: string;
+				count: number;
+				contexts: Array<{ from: number; to: number; text: string }>;
+			}> = [];
+
+			for (const [src, count] of sources) {
+				const linkerFile = app.vault.getAbstractFileByPath(src);
+				const contexts: Array<{ from: number; to: number; text: string }> = [];
+				if (linkerFile instanceof TFile) {
+					const linkerCache = app.metadataCache.getFileCache(linkerFile);
+					const linkPositions: LinkPos[] = [
+						...((linkerCache?.links ?? []) as LinkPos[]),
+						...((linkerCache?.embeds ?? []) as LinkPos[]),
+					];
+					try {
+						const content = await app.vault.cachedRead(linkerFile);
+						const lines = content.split('\n');
+						for (const lp of linkPositions.slice(0, 3)) {
+							const lineIdx = lp.position?.start.line ?? -1;
+							if (lineIdx >= 0 && lineIdx < lines.length) {
+								contexts.push({
+									from: lineIdx + 1,
+									to: lineIdx + 1,
+									text: (lines[lineIdx] ?? '').slice(0, 200),
+								});
+							}
+						}
+					} catch {
+						// ignore read failure for context
+					}
+				}
+				out.push({ path: src, count, contexts });
+			}
+
 			out.sort((a, b) => b.count - a.count);
 			return { ok: true, path, backlinks: out.slice(0, 20) };
 		},

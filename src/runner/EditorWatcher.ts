@@ -77,12 +77,12 @@ export class EditorWatcher {
 		const ref = workspace.on('active-leaf-change', (leaf) => {
 			const view = leaf?.view instanceof MarkdownView ? leaf.view : null;
 			const path = view?.file?.path ?? null;
-			if (path !== this.lastNotePath) {
-				this.lastNotePath = path;
-				this.lastHash = null;
-				this.lastLength = 0;
-				this.debounced.cancel();
-			}
+			if (path === null) return;
+			if (path === this.lastNotePath) return;
+			this.lastNotePath = path;
+			this.lastHash = null;
+			this.lastLength = 0;
+			this.debounced.cancel();
 			this.deps.onTrigger('leaf-change');
 		});
 		this.disposers.push(() => workspace.offref(ref));

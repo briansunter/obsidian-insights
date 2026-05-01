@@ -1,15 +1,19 @@
-import type { Insight, RunStatus } from '../types';
+import type { Insight, RunMode, RunStatus, ThinkingStep } from '../types';
 import type { SearchBackend } from '../agent/AgentClient';
+
+const MAX_THINKING_STEPS = 200;
 
 export interface InsightsState {
 	status: RunStatus;
 	insights: Insight[];
-	previousInsights: Insight[];
+	dismissedIds: Set<string>;
 	notePath: string | null;
 	lastRunAt: number | null;
 	lastLatencyMs: number | null;
+	lastMode: RunMode | null;
 	searchBackend: SearchBackend | null;
 	model: string | null;
+	thinking: ThinkingStep[];
 }
 
 type Listener = (state: InsightsState) => void;
@@ -18,12 +22,14 @@ export class InsightsStore {
 	private state: InsightsState = {
 		status: { kind: 'idle' },
 		insights: [],
-		previousInsights: [],
+		dismissedIds: new Set<string>(),
 		notePath: null,
 		lastRunAt: null,
 		lastLatencyMs: null,
+		lastMode: null,
 		searchBackend: null,
 		model: null,
+		thinking: [],
 	};
 	private listeners = new Set<Listener>();
 
@@ -42,47 +48,77 @@ export class InsightsStore {
 		this.listeners.forEach((l) => l(this.state));
 	}
 
-	startRun(notePath: string, model: string): void {
+	startRun(notePath: string, model: string, mode: RunMode): void {
 		this.update({
-			status: { kind: 'generating', startedAt: Date.now() },
+			status: { kind: 'generating', mode, startedAt: Date.now() },
 			notePath,
 			model,
-			previousInsights: this.state.insights,
 		});
+	}
+
+	resetThinking(): void {
+		this.update({ thinking: [] });
 	}
 
 	setSearchBackend(backend: SearchBackend): void {
 		this.update({ searchBackend: backend });
 	}
 
-	setPartialInsights(insights: Insight[]): void {
-		this.update({ insights });
+	pushThinkingStep(step: ThinkingStep): void {
+		const next = this.state.thinking.concat(step);
+		if (next.length > MAX_THINKING_STEPS) next.splice(0, next.length - MAX_THINKING_STEPS);
+		this.update({ thinking: next });
 	}
 
-	finishRun(insights: Insight[]): void {
+	replaceInsights(insights: Insight[], notePath: string, model: string, mode: RunMode): void {
+		const filtered = insights.filter((i) => !this.state.dismissedIds.has(i.id));
+		const merged = this.mergeKeyed(this.state.insights, filtered);
+		this.update({
+			insights: merged,
+			notePath,
+			model,
+			lastMode: mode,
+		});
+	}
+
+	private mergeKeyed(prev: Insight[], next: Insight[]): Insight[] {
+		const prevMap = new Map(prev.map((i) => [i.id, i]));
+		const out: Insight[] = [];
+		for (const ins of next) {
+			const before = prevMap.get(ins.id);
+			if (before) {
+				out.push({
+					...ins,
+					isNew: false,
+					isUpdated:
+						ins.isUpdated ||
+						before.title !== ins.title ||
+						before.body !== ins.body ||
+						JSON.stringify(before.source) !== JSON.stringify(ins.source),
+				});
+			} else {
+				out.push({ ...ins, isNew: ins.isNew ?? true });
+			}
+		}
+		return out;
+	}
+
+	finishRun(insights: Insight[], mode: RunMode): void {
 		const startedAt =
 			this.state.status.kind === 'generating' ? this.state.status.startedAt : Date.now();
+		const filtered = insights.filter((i) => !this.state.dismissedIds.has(i.id));
 		this.update({
 			status: { kind: 'idle' },
-			insights,
-			previousInsights: [],
+			insights: filtered,
 			lastRunAt: Date.now(),
 			lastLatencyMs: Date.now() - startedAt,
+			lastMode: mode,
 		});
 	}
 
 	failRun(message: string): void {
 		this.update({
 			status: { kind: 'error', message },
-			previousInsights: [],
-		});
-	}
-
-	abortRun(): void {
-		this.update({
-			status: { kind: 'aborted' },
-			insights: this.state.previousInsights,
-			previousInsights: [],
 		});
 	}
 
@@ -91,8 +127,23 @@ export class InsightsStore {
 		this.update({
 			notePath,
 			insights: [],
-			previousInsights: [],
 			status: { kind: 'idle' },
+			thinking: [],
+			dismissedIds: new Set<string>(),
 		});
+	}
+
+	dismissInsight(id: string): void {
+		const dismissed = new Set(this.state.dismissedIds);
+		dismissed.add(id);
+		this.update({
+			dismissedIds: dismissed,
+			insights: this.state.insights.filter((i) => i.id !== id),
+		});
+	}
+
+	clearTransientFlags(): void {
+		const cleared = this.state.insights.map((i) => ({ ...i, isNew: false, isUpdated: false }));
+		this.update({ insights: cleared });
 	}
 }

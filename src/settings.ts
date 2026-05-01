@@ -26,6 +26,13 @@ export interface InsightsSettings {
 	maxFileSizeKb: number;
 
 	maxTokens: number;
+
+	incrementalEnabled: boolean;
+	driftThreshold: number;
+	staleFractionThreshold: number;
+	maxDiffTokens: number;
+	cooldownAfterFullMs: number;
+	reanchorOnlyDebounceMs: number;
 }
 
 export const DEFAULT_SETTINGS: InsightsSettings = {
@@ -52,6 +59,13 @@ export const DEFAULT_SETTINGS: InsightsSettings = {
 	maxFileSizeKb: 500,
 
 	maxTokens: 1500,
+
+	incrementalEnabled: true,
+	driftThreshold: 0.4,
+	staleFractionThreshold: 0.5,
+	maxDiffTokens: 800,
+	cooldownAfterFullMs: 30000,
+	reanchorOnlyDebounceMs: 600,
 };
 
 const PROVIDER_DEFAULT_MODELS: Record<ProviderId, string> = {
@@ -195,6 +209,92 @@ export class InsightsSettingTab extends PluginSettingTab {
 						if (Number.isFinite(n) && n >= 0) {
 							this.plugin.settings.minNoteChars = n;
 							await this.plugin.saveSettings();
+						}
+					}),
+			);
+
+		new Setting(containerEl).setName('Incremental updates').setHeading();
+
+		new Setting(containerEl)
+			.setName('Enable incremental updates')
+			.setDesc('Use diff-only revise calls and local re-anchoring instead of regenerating all insights every run. Big token savings; manual regenerate still does a full call.')
+			.addToggle((t) =>
+				t.setValue(this.plugin.settings.incrementalEnabled).onChange(async (v) => {
+					this.plugin.settings.incrementalEnabled = v;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName('Drift threshold')
+			.setDesc('0–1. When a kept anchor\'s text has drifted more than this much from its original (Levenshtein/length), force the next run to refresh the insight.')
+			.addSlider((s) =>
+				s
+					.setLimits(0, 1, 0.05)
+					.setValue(this.plugin.settings.driftThreshold)
+					.setDynamicTooltip()
+					.onChange(async (value) => {
+						this.plugin.settings.driftThreshold = value;
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName('Stale fraction → full regenerate')
+			.setDesc('0–1. If more than this fraction of insights go stale at once, fall back to a full regenerate instead of revise.')
+			.addSlider((s) =>
+				s
+					.setLimits(0, 1, 0.05)
+					.setValue(this.plugin.settings.staleFractionThreshold)
+					.setDynamicTooltip()
+					.onChange(async (value) => {
+						this.plugin.settings.staleFractionThreshold = value;
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName('Max diff tokens')
+			.setDesc('Estimated input-token cap for diff hunks in revise mode. Over this → fall back to full.')
+			.addText((text) =>
+				text
+					.setValue(String(this.plugin.settings.maxDiffTokens))
+					.onChange(async (value) => {
+						const n = parseInt(value, 10);
+						if (Number.isFinite(n) && n >= 100) {
+							this.plugin.settings.maxDiffTokens = n;
+							await this.plugin.saveSettings();
+						}
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName('Cooldown after full (ms)')
+			.setDesc('After a full regenerate fires, skip auto-runs for this long. Manual regenerate still works.')
+			.addText((text) =>
+				text
+					.setValue(String(this.plugin.settings.cooldownAfterFullMs))
+					.onChange(async (value) => {
+						const n = parseInt(value, 10);
+						if (Number.isFinite(n) && n >= 0) {
+							this.plugin.settings.cooldownAfterFullMs = n;
+							await this.plugin.saveSettings();
+						}
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName('Re-anchor debounce (ms)')
+			.setDesc('Faster debounce for zero-token re-anchor passes (no LLM call). Falls back to the regular debounce when an LLM call is actually needed.')
+			.addText((text) =>
+				text
+					.setValue(String(this.plugin.settings.reanchorOnlyDebounceMs))
+					.onChange(async (value) => {
+						const n = parseInt(value, 10);
+						if (Number.isFinite(n) && n >= 100) {
+							this.plugin.settings.reanchorOnlyDebounceMs = n;
+							await this.plugin.saveSettings();
+							this.plugin.rebuildDebounce();
 						}
 					}),
 			);

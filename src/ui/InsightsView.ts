@@ -1,10 +1,11 @@
 import { ItemView, type WorkspaceLeaf } from 'obsidian';
-import type { Insight, InsightCategory } from '../types';
+import type { Insight, InsightCategory, RunMode } from '../types';
 import { ALL_CATEGORIES } from '../types';
 import type { InsightsStore, InsightsState } from '../runner/InsightsStore';
 import type { InsightsRunner } from '../runner/InsightsRunner';
 import type { InsightsSettings } from '../settings';
 import { renderInsightCard } from './InsightCard';
+import { renderThinkingPanel } from './ThinkingPanel';
 import { debounce } from '../util/debounce';
 
 export const INSIGHTS_VIEW_TYPE = 'insights-view';
@@ -29,9 +30,13 @@ export class InsightsView extends ItemView {
 	private deps: InsightsViewDeps;
 	private unsubscribe: (() => void) | null = null;
 	private filter: Record<InsightCategory, boolean>;
+	private thinkingExpanded = false;
+
 	private statusEl!: HTMLElement;
 	private statusDot!: HTMLElement;
 	private backendBadge!: HTMLElement;
+	private modeBadge!: HTMLElement;
+	private thinkingEl!: HTMLElement;
 	private bodyEl!: HTMLElement;
 	private footerEl!: HTMLElement;
 	private chipsEl!: HTMLElement;
@@ -69,6 +74,7 @@ export class InsightsView extends ItemView {
 		root.addClass('insights-root');
 
 		this.renderHeader(root);
+		this.thinkingEl = root.createDiv();
 		this.bodyEl = root.createDiv({ cls: 'insights-body' });
 		this.footerEl = root.createDiv({ cls: 'insights-footer' });
 
@@ -86,7 +92,8 @@ export class InsightsView extends ItemView {
 		const statusRow = header.createDiv({ cls: 'insights-status-row' });
 		this.statusDot = statusRow.createDiv({ cls: 'insights-status-dot' });
 		this.statusEl = statusRow.createSpan({ cls: 'insights-status-label', text: 'Idle' });
-		this.backendBadge = statusRow.createSpan({ cls: 'insights-backend-badge', text: '' });
+		this.modeBadge = statusRow.createSpan({ cls: 'insights-mode-badge' });
+		this.backendBadge = statusRow.createSpan({ cls: 'insights-backend-badge' });
 
 		const regenBtn = statusRow.createEl('button', {
 			cls: 'insights-regen-btn',
@@ -129,6 +136,7 @@ export class InsightsView extends ItemView {
 
 	private render(state: InsightsState): void {
 		this.renderStatus(state);
+		this.renderThinking(state);
 		this.renderBody(state);
 		this.renderFooter(state);
 	}
@@ -142,7 +150,7 @@ export class InsightsView extends ItemView {
 				break;
 			case 'generating':
 				this.statusDot.addClass('is-busy');
-				this.statusEl.setText('Generating…');
+				this.statusEl.setText(labelForMode(state.status.mode));
 				break;
 			case 'error':
 				this.statusDot.addClass('is-error');
@@ -153,6 +161,15 @@ export class InsightsView extends ItemView {
 				this.statusEl.setText('Aborted');
 				break;
 		}
+
+		this.modeBadge.removeClass('is-hidden');
+		if (state.lastMode) {
+			this.modeBadge.setText(labelForMode(state.lastMode));
+			this.modeBadge.dataset.mode = state.lastMode;
+		} else {
+			this.modeBadge.addClass('is-hidden');
+		}
+
 		if (state.searchBackend) {
 			this.backendBadge.setText(`search: ${state.searchBackend}`);
 			this.backendBadge.removeClass('is-hidden');
@@ -161,15 +178,30 @@ export class InsightsView extends ItemView {
 		}
 	}
 
+	private renderThinking(state: InsightsState): void {
+		const busy = state.status.kind === 'generating';
+		renderThinkingPanel(
+			this.thinkingEl,
+			{
+				steps: state.thinking,
+				expanded: this.thinkingExpanded,
+				busy,
+			},
+			() => {
+				this.thinkingExpanded = !this.thinkingExpanded;
+				this.renderThinking(this.deps.store.getState());
+			},
+		);
+	}
+
 	private renderBody(state: InsightsState): void {
 		this.bodyEl.empty();
 		const settings = this.deps.getSettings();
 
 		const isGenerating = state.status.kind === 'generating';
 		const visible = this.filterInsights(state.insights);
-		const previous = this.filterInsights(state.previousInsights);
 
-		if (visible.length === 0 && previous.length === 0) {
+		if (visible.length === 0) {
 			if (isGenerating) {
 				this.renderSkeleton();
 			} else if (state.status.kind === 'error') {
@@ -189,10 +221,7 @@ export class InsightsView extends ItemView {
 		}
 
 		const groups = new Map<InsightCategory, Insight[]>();
-		const list = visible.length > 0 ? visible : previous;
-		const dim = visible.length === 0 && isGenerating;
-
-		for (const insight of list) {
+		for (const insight of visible) {
 			const arr = groups.get(insight.category) ?? [];
 			arr.push(insight);
 			groups.set(insight.category, arr);
@@ -212,12 +241,12 @@ export class InsightsView extends ItemView {
 					app: this.app,
 					notePath: state.notePath,
 					parent: this,
-					dim,
+					onDismiss: (id) => this.deps.store.dismissInsight(id),
 				});
 			}
 		}
 
-		if (isGenerating && visible.length > 0 && visible.length < settings.maxInsights) {
+		if (isGenerating && visible.length < settings.maxInsights) {
 			this.renderInlineSpinner();
 		}
 	}
@@ -230,12 +259,13 @@ export class InsightsView extends ItemView {
 	}
 
 	private renderInlineSpinner(): void {
-		this.bodyEl.createDiv({ cls: 'insights-thinking', text: 'Looking for more…' });
+		this.bodyEl.createDiv({ cls: 'insights-thinking-trail', text: 'Looking for more…' });
 	}
 
 	private renderFooter(state: InsightsState): void {
 		this.footerEl.empty();
 		const parts: string[] = [];
+		if (state.lastMode) parts.push(`mode: ${state.lastMode}`);
 		if (state.model) parts.push(state.model);
 		if (state.lastLatencyMs != null) parts.push(`${(state.lastLatencyMs / 1000).toFixed(1)}s`);
 		if (state.notePath) parts.push(state.notePath);
@@ -244,5 +274,13 @@ export class InsightsView extends ItemView {
 
 	private filterInsights(insights: Insight[]): Insight[] {
 		return insights.filter((i) => this.filter[i.category] !== false);
+	}
+}
+
+function labelForMode(mode: RunMode): string {
+	switch (mode) {
+		case 'full': return 'Full regenerate';
+		case 'revise': return 'Incremental';
+		case 'reanchor-only': return 'Re-anchor';
 	}
 }
