@@ -339,7 +339,13 @@
 .insights-card__body p { margin: 0 0 6px 0; }
 .insights-card__body p:last-child { margin-bottom: 0; }
 
-.insights-card__cite { margin-top: 6px; }
+.insights-card__actions {
+	margin-top: 6px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: center;
+}
 
 .insights-card__cite-btn {
 	background: transparent;
@@ -351,6 +357,50 @@
 	text-align: left;
 }
 .insights-card__cite-btn:hover { text-decoration: underline; }
+
+.insights-card__apply-btn {
+	background: rgba(34,197,94,0.18);
+	color: #22c55e;
+	border: 1px solid rgba(34,197,94,0.35);
+	border-radius: 4px;
+	padding: 3px 9px;
+	font-size: 0.75em;
+	font-weight: 500;
+	cursor: pointer;
+	white-space: nowrap;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.insights-card__apply-btn:hover:not(:disabled) {
+	background: rgba(34,197,94,0.3);
+}
+.insights-card__apply-btn:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}
+
+.insights-card__autofix-btn {
+	background: rgba(168,85,247,0.18);
+	color: #a855f7;
+	border: 1px solid rgba(168,85,247,0.35);
+	border-radius: 4px;
+	padding: 3px 9px;
+	font-size: 0.75em;
+	font-weight: 500;
+	cursor: pointer;
+	white-space: nowrap;
+}
+.insights-card__autofix-btn:hover:not(:disabled) {
+	background: rgba(168,85,247,0.3);
+}
+.insights-card__autofix-btn:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}
+.insights-card__autofix-btn.is-busy {
+	animation: insights-pulse 1.2s ease-in-out infinite;
+}
 
 .insights-skeleton {
 	display: flex;

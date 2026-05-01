@@ -17,6 +17,7 @@ export interface InsightsSettings {
 
 	maxInsights: number;
 	enabledCategories: Record<InsightCategory, boolean>;
+	categoryTargets: Record<InsightCategory, number>;
 	defaultGuidance: string;
 	showThinking: boolean;
 
@@ -42,14 +43,22 @@ export const DEFAULT_SETTINGS: InsightsSettings = {
 	baseUrl: '',
 
 	autoRun: true,
-	debounceMs: 2000,
-	minDelta: 8,
+	debounceMs: 10000,
+	minDelta: 120,
 	minNoteChars: 40,
 
 	maxInsights: 6,
 	enabledCategories: Object.fromEntries(
 		ALL_CATEGORIES.map((c) => [c, true]),
 	) as Record<InsightCategory, boolean>,
+	categoryTargets: {
+		improvement: 2,
+		'next-idea': 1,
+		connection: 1,
+		'counter-argument': 1,
+		reference: 1,
+		custom: 0,
+	},
 	defaultGuidance: '',
 	showThinking: false,
 
@@ -171,7 +180,7 @@ export class InsightsSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Debounce (ms)')
-			.setDesc('How long to wait after the last keystroke before triggering a run.')
+			.setDesc('How long to wait after you stop typing before auto-running. Default 10000 (10s) — keeps token costs down and avoids interrupting flow. Lower for faster feedback.')
 			.addText((text) =>
 				text
 					.setValue(String(this.plugin.settings.debounceMs))
@@ -186,8 +195,8 @@ export class InsightsSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName('Minimum character delta')
-			.setDesc('Skip runs when fewer than N characters changed since last run.')
+			.setName('Document change threshold (chars)')
+			.setDesc('Skip auto-run unless the note has changed by at least this many characters since the last run. Default 120 (≈1-2 sentences). Lower = more sensitive (re-runs on small edits); higher = only after substantial typing. Manual regenerate ignores this.')
 			.addText((text) =>
 				text.setValue(String(this.plugin.settings.minDelta)).onChange(async (value) => {
 					const n = parseInt(value, 10);
@@ -327,19 +336,25 @@ export class InsightsSettingTab extends PluginSettingTab {
 					}),
 			);
 
-		const catSetting = new Setting(containerEl)
-			.setName('Enabled categories')
-			.setDesc('Insight categories the model is allowed to emit.');
-		const catWrap = catSetting.controlEl.createDiv({ cls: 'insights-cat-toggles' });
+		new Setting(containerEl)
+			.setName('Per-category target counts')
+			.setDesc('Target number of insights per category per run. 0 disables that category. Total still capped at "Max insights per run".');
+
 		for (const category of ALL_CATEGORIES) {
-			const label = catWrap.createEl('label', { cls: 'insights-cat-toggle' });
-			const cb = label.createEl('input', { type: 'checkbox' });
-			cb.checked = this.plugin.settings.enabledCategories[category] !== false;
-			label.appendText(' ' + category);
-			cb.addEventListener('change', () => {
-				this.plugin.settings.enabledCategories[category] = cb.checked;
-				void this.plugin.saveSettings();
-			});
+			new Setting(containerEl)
+				.setName(category)
+				.setDesc('')
+				.addSlider((s) =>
+					s
+						.setLimits(0, 5, 1)
+						.setValue(this.plugin.settings.categoryTargets[category] ?? 0)
+						.setDynamicTooltip()
+						.onChange(async (value) => {
+							this.plugin.settings.categoryTargets[category] = value;
+							this.plugin.settings.enabledCategories[category] = value > 0;
+							await this.plugin.saveSettings();
+						}),
+				);
 		}
 
 		new Setting(containerEl).setName('Vault search (connections)').setHeading();

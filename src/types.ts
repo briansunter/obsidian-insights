@@ -10,6 +10,13 @@ export type InsightSource =
 	| { kind: 'current-note'; from: number; to: number }
 	| { kind: 'vault-note'; path: string; from: number; to: number };
 
+export interface InsightFix {
+	from: number;
+	to: number;
+	newText: string;
+	description?: string;
+}
+
 export interface Insight {
 	id: string;
 	category: InsightCategory;
@@ -17,6 +24,7 @@ export interface Insight {
 	body: string;
 	source: InsightSource;
 	confidence: number;
+	fix?: InsightFix;
 	originalAnchorText: string;
 	currentAnchorText: string;
 	anchorDriftScore: number;

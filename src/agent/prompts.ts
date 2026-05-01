@@ -12,6 +12,7 @@ Each insight has:
 - body: 1-3 sentences in markdown; speak directly to the writer
 - source: where in the writer's text the insight applies (current-note with from/to lines) OR a vault-note connection (path + from/to lines that came from a tool result)
 - confidence: 0..1
+- fix (optional): { from, to, newText, description? }. Include ONLY when the insight points at a concrete mechanical edit the user could apply with a single click (typos, awkward phrasing, missing words, redundant text, simple rewordings). The newText replaces lines from..to verbatim. Skip fix for observational insights, suggestions for new content, judgement calls, and anything where the right edit is ambiguous. When in doubt, omit fix.
 
 Rules:
 - The user's note text is presented with 1-indexed line numbers like "001: ...". Cite line ranges using those numbers.
@@ -33,8 +34,8 @@ You will be given:
 
 Call the revise_insights tool exactly once with three fields:
 - drop:   ids to remove. Always include every stale id you don't supersede via update.
-- update: ids that need title/body/source revision (e.g. drift made the body wrong, or anchor moved).
-- add:    new insights for genuinely new content in the diff. Cite source.from/to using the AFTER-side line numbers.
+- update: ids that need title/body/source/fix revision (e.g. drift made the body wrong, or anchor moved). When updating an existing insight whose fix is now stale (because the user applied it or the anchor changed), include a fix in the update to refresh, or set fix to undefined if no longer relevant.
+- add:    new insights for genuinely new content in the diff. Cite source.from/to using the AFTER-side line numbers. Include a fix field on add insights only when the suggested change is a concrete mechanical edit (typos, awkward wording, missing words). Skip fix for observational/suggestive insights.
 
 Rules:
 - Don't repeat existing insights. If an existing insight still covers a region, leave it alone.

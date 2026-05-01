@@ -14,6 +14,21 @@ export const InsightSourceSchema = z.union([
 	}),
 ]);
 
+export const InsightFixSchema = z.object({
+	from: z.number().int().positive().describe('1-indexed start line of the range to replace'),
+	to: z.number().int().positive().describe('1-indexed end line, inclusive'),
+	newText: z
+		.string()
+		.describe(
+			'String that replaces the cited lines verbatim. Always use the literal field name "newText". Multi-line allowed. Empty string deletes the range. Example: { "from": 3, "to": 3, "newText": "fixed line content here", "description": "Fix typo" }',
+		),
+	description: z
+		.string()
+		.max(120)
+		.optional()
+		.describe('Short label for the apply button, e.g. "Fix typo: fire → for"'),
+});
+
 export const InsightSchema = z.object({
 	category: z.enum([
 		'improvement',
@@ -27,6 +42,11 @@ export const InsightSchema = z.object({
 	body: z.string().min(1).max(1200).describe('markdown body explaining the insight'),
 	source: InsightSourceSchema,
 	confidence: z.number().min(0).max(1),
+	fix: InsightFixSchema.optional()
+		.catch(undefined)
+		.describe(
+			'Optional one-click edit. Include only when the insight points at a concrete mechanical change (typos, awkward phrasing, missing words, redundant text). Skip for observational, suggesting-new-content, or judgement insights.',
+		),
 });
 
 export const SubmitInsightsParams = z.object({

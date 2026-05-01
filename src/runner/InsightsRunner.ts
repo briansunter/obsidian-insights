@@ -44,20 +44,31 @@ export class InsightsRunner {
 	async run(opts: { force?: boolean; reason?: string } = {}): Promise<void> {
 		const { app, store, getSettings } = this.deps;
 		const settings = getSettings();
+		const force = !!opts.force;
 
-		const view = app.workspace.getActiveViewOfType(MarkdownView);
+		const view = this.findTargetMarkdownView();
 		const file = view?.file;
-		if (!view || !file) return;
+		if (!view || !file) {
+			if (force) {
+				store.failRun('No markdown note open. Open a note in the main pane and try again.');
+			}
+			return;
+		}
 
 		store.clearForNote(file.path);
 
 		const text = view.editor.getValue();
-		if (text.length < settings.minNoteChars) return;
+		if (!force && text.length < settings.minNoteChars) return;
 
 		const enabledCategories = ALL_CATEGORIES.filter(
 			(c) => settings.enabledCategories[c] !== false,
 		);
-		if (enabledCategories.length === 0) return;
+		if (enabledCategories.length === 0) {
+			if (force) {
+				store.failRun('No insight categories enabled. Open settings and enable at least one.');
+			}
+			return;
+		}
 
 		const cursor = view.editor.getCursor();
 		const guidance = settings.defaultGuidance ?? '';
@@ -72,7 +83,7 @@ export class InsightsRunner {
 			snapshot,
 			reanchored,
 			settings,
-			force: !!opts.force,
+			force,
 		});
 
 		if (decision.mode === 'reanchor-only' && reanchored) {
@@ -92,7 +103,7 @@ export class InsightsRunner {
 			return;
 		}
 
-		if (decision.mode === 'full' && this.lastFullAt > 0 && !opts.force) {
+		if (decision.mode === 'full' && this.lastFullAt > 0 && !force) {
 			const elapsed = Date.now() - this.lastFullAt;
 			if (elapsed < settings.cooldownAfterFullMs) {
 				console.debug('[insights] cooldown active, skipping auto-run', { elapsed });
@@ -200,6 +211,19 @@ export class InsightsRunner {
 	abort(): void {
 		this.currentController?.abort();
 		this.currentController = null;
+	}
+
+	private findTargetMarkdownView(): MarkdownView | null {
+		const active = this.deps.app.workspace.getActiveViewOfType(MarkdownView);
+		if (active && active.file) return active;
+		let fallback: MarkdownView | null = null;
+		this.deps.app.workspace.iterateAllLeaves((leaf) => {
+			if (fallback) return;
+			if (leaf.view instanceof MarkdownView && leaf.view.file) {
+				fallback = leaf.view;
+			}
+		});
+		return fallback;
 	}
 
 	loadForActiveNote(): void {

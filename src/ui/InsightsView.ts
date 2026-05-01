@@ -41,6 +41,7 @@ export class InsightsView extends ItemView {
 	private footerEl!: HTMLElement;
 	private chipsEl!: HTMLElement;
 	private guidanceEl!: HTMLTextAreaElement;
+	private regenBtn!: HTMLButtonElement;
 	private debouncedSaveGuidance: ReturnType<typeof debounce<[string]>>;
 
 	constructor(leaf: WorkspaceLeaf, deps: InsightsViewDeps) {
@@ -95,11 +96,11 @@ export class InsightsView extends ItemView {
 		this.modeBadge = statusRow.createSpan({ cls: 'insights-mode-badge' });
 		this.backendBadge = statusRow.createSpan({ cls: 'insights-backend-badge' });
 
-		const regenBtn = statusRow.createEl('button', {
+		this.regenBtn = statusRow.createEl('button', {
 			cls: 'insights-regen-btn',
-			text: 'Regenerate',
+			text: 'Generate',
 		});
-		regenBtn.addEventListener('click', () => {
+		this.regenBtn.addEventListener('click', () => {
 			void this.deps.runner.run({ force: true, reason: 'manual' });
 		});
 
@@ -161,6 +162,11 @@ export class InsightsView extends ItemView {
 				this.statusEl.setText('Aborted');
 				break;
 		}
+
+		const isGenerating = state.status.kind === 'generating';
+		const hasInsights = state.insights.length > 0;
+		this.regenBtn.setText(isGenerating ? 'Generating…' : hasInsights ? 'Regenerate' : 'Generate');
+		this.regenBtn.disabled = isGenerating;
 
 		this.modeBadge.removeClass('is-hidden');
 		if (state.lastMode) {
@@ -241,7 +247,9 @@ export class InsightsView extends ItemView {
 					app: this.app,
 					notePath: state.notePath,
 					parent: this,
+					getSettings: this.deps.getSettings,
 					onDismiss: (id) => this.deps.store.dismissInsight(id),
+					onApplied: (id) => this.deps.store.dismissInsight(id),
 				});
 			}
 		}

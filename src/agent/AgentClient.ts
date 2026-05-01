@@ -1,20 +1,17 @@
-import { streamText, tool, type LanguageModel } from 'ai';
-import { createAnthropic } from '@ai-sdk/anthropic';
-import { createOpenAI } from '@ai-sdk/openai';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { streamText, tool } from 'ai';
 import type { App } from 'obsidian';
+import { z } from 'zod';
 
 import type { InsightsSettings } from '../settings';
 import type { Insight, ReviseOps, RunRequest, ThinkingStep } from '../types';
-import { RevisedInsightsParams, SubmitInsightsParams } from './schema';
+import { InsightSchema } from './schema';
+import { pickModel } from './provider';
 import {
 	SYSTEM_PROMPT_FULL,
 	SYSTEM_PROMPT_REVISE,
 	buildRevisePrompt,
 	buildUserPrompt,
 } from './prompts';
-import { nodeFetch } from '../util/nodeFetch';
 import { estimateTokens } from '../util/textDiff';
 import {
 	searchVaultQmd,
@@ -159,11 +156,18 @@ export class AgentClient {
 				const submitTool = tool({
 					description:
 						'Submit the final list of insights for the active note. Call this exactly once after any vault research.',
-					parameters: SubmitInsightsParams,
+					parameters: z.object({
+						insights: z.array(z.unknown()).optional().default([]),
+					}),
 					execute: async ({ insights }) => {
 						submittedSomething = true;
-						callbacks.onSubmitFull?.(insights as Insight[]);
-						return { ok: true, accepted: insights.length };
+						const cleaned = cleanInsights(insights ?? []);
+						callbacks.onSubmitFull?.(cleaned);
+						return {
+							ok: true,
+							accepted: cleaned.length,
+							rejected: (insights?.length ?? 0) - cleaned.length,
+						};
 					},
 				});
 				tools.submit_insights = wrapTool('submit_insights', submitTool);
@@ -184,19 +188,23 @@ export class AgentClient {
 				const reviseTool = tool({
 					description:
 						'Submit revisions to the active insights as drop/update/add ops. Call this exactly once after any vault research. drop = remove insights by id; update = edit existing insights by id; add = append brand-new insights.',
-					parameters: RevisedInsightsParams,
+					parameters: z.object({
+						drop: z.array(z.unknown()).optional().default([]),
+						update: z.array(z.unknown()).optional().default([]),
+						add: z.array(z.unknown()).optional().default([]),
+					}),
 					execute: async (params) => {
 						submittedSomething = true;
-						callbacks.onReviseOps?.({
-							drop: params.drop ?? [],
-							update: (params.update ?? []) as ReviseOps['update'],
-							add: (params.add ?? []) as Insight[],
-						});
+						const drop = (params.drop ?? [])
+							.filter((d): d is string => typeof d === 'string');
+						const update = cleanUpdates(params.update ?? []);
+						const add = cleanInsights(params.add ?? []);
+						callbacks.onReviseOps?.({ drop, update, add });
 						return {
 							ok: true,
-							dropped: params.drop?.length ?? 0,
-							updated: params.update?.length ?? 0,
-							added: params.add?.length ?? 0,
+							dropped: drop.length,
+							updated: update.length,
+							added: add.length,
 						};
 					},
 				});
@@ -335,6 +343,77 @@ function trackToolPaths(name: string, args: unknown, result: unknown, set: Set<s
 	}
 }
 
+function cleanInsights(raw: unknown[]): Insight[] {
+	const out: Insight[] = [];
+	for (const item of raw) {
+		let parsed = InsightSchema.safeParse(item);
+		if (parsed.success) {
+			out.push(parsed.data as unknown as Insight);
+			continue;
+		}
+		if (!(item && typeof item === 'object')) {
+			console.warn('[insights] dropped non-object insight');
+			continue;
+		}
+		const obj: Record<string, unknown> = { ...(item as Record<string, unknown>) };
+
+		delete obj.fix;
+		parsed = InsightSchema.safeParse(obj);
+		if (parsed.success) {
+			out.push(parsed.data as unknown as Insight);
+			continue;
+		}
+
+		const coercedSource = coerceSource(obj.source);
+		if (coercedSource) {
+			obj.source = coercedSource;
+			parsed = InsightSchema.safeParse(obj);
+			if (parsed.success) {
+				out.push(parsed.data as unknown as Insight);
+				continue;
+			}
+		}
+
+		console.warn('[insights] dropped malformed insight:', parsed.error.issues, item);
+	}
+	return out;
+}
+
+function coerceSource(src: unknown): unknown {
+	if (!src || typeof src !== 'object') return null;
+	const o = src as Record<string, unknown>;
+	const fromRaw = o.from ?? o.start ?? o.line ?? o.lineFrom;
+	const toRaw = o.to ?? o.end ?? o.lineTo ?? fromRaw;
+	const from = typeof fromRaw === 'number' ? Math.max(1, Math.floor(fromRaw)) : null;
+	const to = typeof toRaw === 'number' ? Math.max(from ?? 1, Math.floor(toRaw)) : from;
+	if (from === null || to === null) return null;
+	const path = typeof o.path === 'string' ? o.path : null;
+	if (path && path.length > 0) {
+		return { kind: 'vault-note', path, from, to };
+	}
+	return { kind: 'current-note', from, to };
+}
+
+function cleanUpdates(raw: unknown[]): ReviseOps['update'] {
+	const UpdateSchema = z.object({
+		id: z.string(),
+		title: z.string().min(1).max(120).optional(),
+		body: z.string().min(1).max(1200).optional(),
+		source: InsightSchema.shape.source.optional(),
+		confidence: z.number().min(0).max(1).optional(),
+	});
+	const out: ReviseOps['update'] = [];
+	for (const item of raw) {
+		const result = UpdateSchema.safeParse(item);
+		if (result.success) {
+			out.push(result.data as ReviseOps['update'][number]);
+		} else {
+			console.warn('[insights] dropped malformed update op:', result.error.issues);
+		}
+	}
+	return out;
+}
+
 function summarizeResult(result: unknown): string {
 	if (!result || typeof result !== 'object') return String(result);
 	const r = result as Record<string, unknown>;
@@ -354,49 +433,3 @@ function summarizeResult(result: unknown): string {
 	return 'ok';
 }
 
-function pickModel(s: InsightsSettings): LanguageModel {
-	const apiKey = s.apiKey;
-	const baseURL = s.baseUrl?.trim() || undefined;
-	const fetch = nodeFetch as unknown as typeof globalThis.fetch;
-	switch (s.provider) {
-		case 'anthropic': {
-			if (baseURL) {
-				const proxyFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-					const h = new Headers(init?.headers);
-					h.delete('x-api-key');
-					h.set('Authorization', `Bearer ${apiKey}`);
-					return nodeFetch(input, { ...init, headers: h });
-				}) as unknown as typeof globalThis.fetch;
-				const provider = createAnthropic({
-					apiKey: apiKey || 'unused',
-					baseURL,
-					fetch: proxyFetch,
-				});
-				return provider(s.model);
-			}
-			const provider = createAnthropic({ apiKey, baseURL, fetch });
-			return provider(s.model);
-		}
-		case 'openai': {
-			const provider = createOpenAI({ apiKey, baseURL, fetch });
-			return provider(s.model);
-		}
-		case 'google': {
-			const provider = createGoogleGenerativeAI({ apiKey, baseURL, fetch });
-			return provider(s.model);
-		}
-		case 'openrouter': {
-			const provider = createOpenAICompatible({
-				name: 'openrouter',
-				apiKey,
-				baseURL: baseURL ?? 'https://openrouter.ai/api/v1',
-				fetch,
-			});
-			return provider(s.model);
-		}
-		default: {
-			const exhaustive: never = s.provider;
-			throw new Error(`Unknown provider: ${exhaustive as string}`);
-		}
-	}
-}
