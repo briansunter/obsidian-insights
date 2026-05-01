@@ -83,6 +83,7 @@ export class InsightsView extends ItemView {
 	}
 
 	async onClose(): Promise<void> {
+		this.debouncedSaveGuidance.cancel();
 		this.unsubscribe?.();
 		this.unsubscribe = null;
 	}

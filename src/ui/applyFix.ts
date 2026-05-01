@@ -6,11 +6,17 @@ export type ApplyResult = { ok: true } | { ok: false; reason: string };
 
 let queue: Promise<unknown> = Promise.resolve();
 
+export interface ApplyFixOptions {
+	anchorText?: string;
+	anchorRange?: { from: number; to: number };
+	strictAnchor?: boolean;
+}
+
 export function applyFix(
 	app: App,
 	notePath: string,
 	fix: InsightFix,
-	opts: { anchorText?: string } = {},
+	opts: ApplyFixOptions = {},
 ): Promise<ApplyResult> {
 	const task = queue.then(() => doApplyFix(app, notePath, fix, opts));
 	queue = task.catch(() => undefined);
@@ -21,7 +27,7 @@ async function doApplyFix(
 	app: App,
 	notePath: string,
 	fix: InsightFix,
-	opts: { anchorText?: string },
+	opts: ApplyFixOptions,
 ): Promise<ApplyResult> {
 	const file = app.vault.getAbstractFileByPath(notePath);
 	if (!(file instanceof TFile)) {
@@ -53,30 +59,36 @@ async function doApplyFix(
 
 	const anchorText = opts.anchorText?.trim().length ? opts.anchorText : null;
 	if (anchorText) {
-		const located = locateAnchor(editor, anchorText, from);
+		const located = locateAnchor(editor, anchorText, from, opts.strictAnchor === true);
 		if (!located) {
 			return {
 				ok: false,
-				reason:
-					'Original content not found in the note — it may have been edited since this insight was generated. Regenerate to refresh.',
+				reason: opts.strictAnchor
+					? 'Note changed while the fix was being generated. Click again to regenerate.'
+					: 'Original content not found in the note — it may have been edited since this insight was generated. Regenerate to refresh.',
 			};
 		}
-		from = located.from;
-		to = located.to;
+		const anchorFrom = opts.anchorRange?.from ?? fix.from;
+		const delta = located.from - anchorFrom;
+		from = clamp(fix.from + delta, 1, lineCount);
+		to = clamp(fix.to + delta, from, lineCount);
 	}
 
-	const fromPos = { line: from - 1, ch: 0 };
-	const toPos = { line: to - 1, ch: editor.getLine(to - 1)?.length ?? 0 };
+	const range = wholeLineRange(editor, from, to, fix.newText.length === 0);
+	const replacement = withTrailingLineBreak(fix.newText, range.endsBeforeNextLine);
 
-	editor.replaceRange(fix.newText, fromPos, toPos);
+	editor.replaceRange(replacement, range.from, range.to);
 
-	const newToLine =
-		from - 1 + (fix.newText === '' ? 0 : fix.newText.split('\n').length - 1);
-	editor.setCursor({ line: Math.max(0, newToLine), ch: 0 });
+	const cursorLine = clamp(
+		from - 1 + Math.max(0, countReplacementLines(replacement) - 1),
+		0,
+		Math.max(0, editor.lineCount() - 1),
+	);
+	editor.setCursor({ line: cursorLine, ch: 0 });
 	editor.scrollIntoView(
 		{
 			from: { line: from - 1, ch: 0 },
-			to: { line: Math.max(from - 1, newToLine), ch: 0 },
+			to: { line: Math.max(from - 1, cursorLine), ch: 0 },
 		},
 		true,
 	);
@@ -90,13 +102,58 @@ interface EditorLike {
 	getLine(line: number): string;
 }
 
+function wholeLineRange(
+	editor: EditorLike,
+	from: number,
+	to: number,
+	deleting: boolean,
+): {
+	from: { line: number; ch: number };
+	to: { line: number; ch: number };
+	endsBeforeNextLine: boolean;
+} {
+	const lineCount = editor.lineCount();
+	const start = from - 1;
+	if (deleting && to === lineCount && from > 1) {
+		return {
+			from: { line: from - 2, ch: editor.getLine(from - 2)?.length ?? 0 },
+			to: { line: to - 1, ch: editor.getLine(to - 1)?.length ?? 0 },
+			endsBeforeNextLine: false,
+		};
+	}
+	if (to < lineCount) {
+		return {
+			from: { line: start, ch: 0 },
+			to: { line: to, ch: 0 },
+			endsBeforeNextLine: true,
+		};
+	}
+	return {
+		from: { line: start, ch: 0 },
+		to: { line: to - 1, ch: editor.getLine(to - 1)?.length ?? 0 },
+		endsBeforeNextLine: false,
+	};
+}
+
+function withTrailingLineBreak(text: string, needed: boolean): string {
+	if (!needed || text.length === 0 || text.endsWith('\n')) return text;
+	return text + '\n';
+}
+
+function countReplacementLines(text: string): number {
+	if (text.length === 0) return 0;
+	return text.endsWith('\n') ? text.split('\n').length - 1 : text.split('\n').length;
+}
+
 function locateAnchor(
 	editor: EditorLike,
 	anchorText: string,
 	preferLine: number,
+	strict: boolean,
 ): { from: number; to: number } | null {
 	const exact = findExactAnchor(editor, anchorText, preferLine);
 	if (exact) return exact;
+	if (strict) return null;
 	return findFuzzyAnchor(editor, anchorText, preferLine);
 }
 
@@ -110,7 +167,7 @@ function findExactAnchor(
 	if (first === undefined) return null;
 	const lineCount = editor.lineCount();
 	const matches: number[] = [];
-	for (let i = 0; i < lineCount; i++) {
+	for (let i = 0; i <= lineCount - anchorLines.length; i++) {
 		if (editor.getLine(i) !== first) continue;
 		let allMatch = true;
 		for (let k = 1; k < anchorLines.length; k++) {

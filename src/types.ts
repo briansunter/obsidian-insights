@@ -59,6 +59,7 @@ export interface ReviseOps {
 		body?: string;
 		source?: InsightSource;
 		confidence?: number;
+		fix?: InsightFix | null;
 	}>;
 	add: Insight[];
 }

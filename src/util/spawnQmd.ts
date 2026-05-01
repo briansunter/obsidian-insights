@@ -189,12 +189,20 @@ function normalizeQmdHits(raw: unknown): QmdHit[] {
 		const o = item as Record<string, unknown>;
 		const path = pickString(o, ['path', 'file', 'filename', 'rel_path', 'relPath']);
 		if (!path) continue;
+		const lineFrom = Math.max(
+			1,
+			Math.floor(pickNumber(o, ['line_from', 'from', 'start_line', 'startLine', 'line_start']) || 1),
+		);
+		const lineTo = Math.max(
+			lineFrom,
+			Math.floor(pickNumber(o, ['line_to', 'to', 'end_line', 'endLine', 'line_end']) || lineFrom),
+		);
 		out.push({
 			path,
 			score: pickNumber(o, ['score', 'rank', 'relevance', 'similarity']),
 			snippet: pickString(o, ['snippet', 'text', 'content', 'excerpt', 'preview']) ?? '',
-			line_from: pickNumber(o, ['line_from', 'from', 'start_line', 'startLine', 'line_start']),
-			line_to: pickNumber(o, ['line_to', 'to', 'end_line', 'endLine', 'line_end']),
+			line_from: lineFrom,
+			line_to: lineTo,
 		});
 	}
 	return out;

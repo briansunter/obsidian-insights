@@ -33,7 +33,6 @@ export interface InsightsSettings {
 	staleFractionThreshold: number;
 	maxDiffTokens: number;
 	cooldownAfterFullMs: number;
-	reanchorOnlyDebounceMs: number;
 }
 
 export const DEFAULT_SETTINGS: InsightsSettings = {
@@ -74,7 +73,6 @@ export const DEFAULT_SETTINGS: InsightsSettings = {
 	staleFractionThreshold: 0.5,
 	maxDiffTokens: 800,
 	cooldownAfterFullMs: 30000,
-	reanchorOnlyDebounceMs: 600,
 };
 
 const PROVIDER_DEFAULT_MODELS: Record<ProviderId, string> = {
@@ -292,22 +290,6 @@ export class InsightsSettingTab extends PluginSettingTab {
 					}),
 			);
 
-		new Setting(containerEl)
-			.setName('Re-anchor debounce (ms)')
-			.setDesc('Faster debounce for zero-token re-anchor passes (no LLM call). Falls back to the regular debounce when an LLM call is actually needed.')
-			.addText((text) =>
-				text
-					.setValue(String(this.plugin.settings.reanchorOnlyDebounceMs))
-					.onChange(async (value) => {
-						const n = parseInt(value, 10);
-						if (Number.isFinite(n) && n >= 100) {
-							this.plugin.settings.reanchorOnlyDebounceMs = n;
-							await this.plugin.saveSettings();
-							this.plugin.rebuildDebounce();
-						}
-					}),
-			);
-
 		new Setting(containerEl).setName('Output').setHeading();
 
 		new Setting(containerEl)
@@ -394,6 +376,21 @@ export class InsightsSettingTab extends PluginSettingTab {
 						const n = parseInt(value, 10);
 						if (Number.isFinite(n) && n > 0) {
 							this.plugin.settings.maxSearchFiles = n;
+							await this.plugin.saveSettings();
+						}
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName('Lexical fallback: max file size (KB)')
+			.setDesc('Skip very large notes during in-process search to keep runs responsive.')
+			.addText((text) =>
+				text
+					.setValue(String(this.plugin.settings.maxFileSizeKb))
+					.onChange(async (value) => {
+						const n = parseInt(value, 10);
+						if (Number.isFinite(n) && n > 0) {
+							this.plugin.settings.maxFileSizeKb = n;
 							await this.plugin.saveSettings();
 						}
 					}),

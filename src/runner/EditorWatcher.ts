@@ -13,7 +13,7 @@ export class EditorWatcher {
 	private deps: EditorWatcherDeps;
 	private debounced: ReturnType<typeof debounce<['edit']>>;
 	private lastHash: string | null = null;
-	private lastLength = 0;
+	private lastContent: string | null = null;
 	private lastNotePath: string | null = null;
 	private disposers: Array<() => void> = [];
 
@@ -59,15 +59,18 @@ export class EditorWatcher {
 			if (file.path !== this.lastNotePath) {
 				this.lastNotePath = file.path;
 				this.lastHash = null;
-				this.lastLength = 0;
+				this.lastContent = null;
 			}
 
 			const hash = fnv1a(content);
 			if (hash === this.lastHash) return;
-			if (Math.abs(content.length - this.lastLength) < settings.minDelta) return;
+			const changedChars = this.lastContent === null
+				? content.length
+				: changedCharCount(this.lastContent, content);
+			if (changedChars < settings.minDelta) return;
 
 			this.lastHash = hash;
-			this.lastLength = content.length;
+			this.lastContent = content;
 			this.debounced('edit');
 		});
 		this.disposers.push(() => workspace.offref(ref));
@@ -81,10 +84,29 @@ export class EditorWatcher {
 			if (path === this.lastNotePath) return;
 			this.lastNotePath = path;
 			this.lastHash = null;
-			this.lastLength = 0;
+			this.lastContent = null;
 			this.debounced.cancel();
 			this.deps.onTrigger('leaf-change');
 		});
 		this.disposers.push(() => workspace.offref(ref));
 	}
+}
+
+function changedCharCount(prev: string, next: string): number {
+	if (prev === next) return 0;
+	let prefix = 0;
+	const minLength = Math.min(prev.length, next.length);
+	while (prefix < minLength && prev.charCodeAt(prefix) === next.charCodeAt(prefix)) {
+		prefix++;
+	}
+
+	let suffix = 0;
+	while (
+		suffix < minLength - prefix &&
+		prev.charCodeAt(prev.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
+	) {
+		suffix++;
+	}
+
+	return Math.max(prev.length - prefix - suffix, next.length - prefix - suffix);
 }

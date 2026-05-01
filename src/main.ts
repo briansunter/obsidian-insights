@@ -109,6 +109,10 @@ export default class InsightsPlugin extends Plugin {
 				...DEFAULT_SETTINGS.enabledCategories,
 				...(raw?.enabledCategories ?? {}),
 			},
+			categoryTargets: {
+				...DEFAULT_SETTINGS.categoryTargets,
+				...(raw?.categoryTargets ?? {}),
+			},
 		};
 	}
 

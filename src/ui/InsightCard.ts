@@ -80,7 +80,7 @@ export function renderInsightCard(container: HTMLElement, opts: InsightCardOptio
 
 	const editPath = resolveEffectivePath(app, insight, notePath);
 	if (editPath) {
-		renderFixButton(actions, {
+		renderFixControls(card, actions, {
 			insight,
 			app,
 			editPath,
@@ -141,7 +141,11 @@ interface FixButtonOptions {
 	onApplied?: (id: string) => void;
 }
 
-function renderFixButton(actions: HTMLElement, opts: FixButtonOptions): void {
+function renderFixControls(
+	card: HTMLElement,
+	actions: HTMLElement,
+	opts: FixButtonOptions,
+): void {
 	const { insight, app, editPath, currentNotePath, getSettings, onApplied } = opts;
 	const hasFix = !!insight.fix;
 	const isOtherNote = editPath !== currentNotePath;
@@ -153,7 +157,9 @@ function renderFixButton(actions: HTMLElement, opts: FixButtonOptions): void {
 		: 'Auto-fix';
 	const label = isOtherNote ? `${baseLabel} → ${shortPath(editPath)}` : baseLabel;
 
-	const btn = actions.createEl('button', {
+	const group = actions.createDiv({ cls: 'insights-card__fix-group' });
+
+	const btn = group.createEl('button', {
 		cls: hasFix ? 'insights-card__apply-btn' : 'insights-card__autofix-btn',
 		text: label,
 		attr: {
@@ -163,45 +169,128 @@ function renderFixButton(actions: HTMLElement, opts: FixButtonOptions): void {
 		},
 	});
 
-	btn.addEventListener('click', (evt) => {
-		evt.preventDefault();
-		evt.stopPropagation();
+	const caret = group.createEl('button', {
+		cls: hasFix
+			? 'insights-card__apply-btn insights-card__fix-caret'
+			: 'insights-card__autofix-btn insights-card__fix-caret',
+		text: '▾',
+		attr: { title: 'Customize fix with guidance' },
+	});
 
-		const runFlow = async () => {
-			let fix: InsightFix | undefined = insight.fix;
+	const guidancePane = card.createDiv({ cls: 'insights-card__guidance-pane is-hidden' });
+	const guidanceInput = guidancePane.createEl('textarea', {
+		cls: 'insights-card__guidance-input',
+		attr: {
+			placeholder: "Custom instructions (e.g. 'preserve tone', 'make more concise', 'use simpler words')",
+			rows: '2',
+		},
+	});
+	const submitGuidance = guidancePane.createEl('button', {
+		cls: 'insights-card__guidance-submit',
+		text: 'Apply with guidance',
+	});
+
+	const setBusy = (target: HTMLButtonElement, text: string) => {
+		target.disabled = true;
+		target.setText(text);
+		target.addClass('is-busy');
+	};
+	const restoreBtn = (failed = false) => {
+		btn.disabled = false;
+		btn.removeClass('is-busy');
+		btn.setText(failed ? (hasFix ? 'Apply failed — retry' : 'Auto-fix failed — retry') : label);
+		caret.disabled = false;
+	};
+	const restoreSubmit = (failed = false) => {
+		submitGuidance.disabled = false;
+		submitGuidance.removeClass('is-busy');
+		submitGuidance.setText(failed ? 'Failed — retry' : 'Apply with guidance');
+	};
+
+	const runFlow = async (guidance?: string): Promise<boolean> => {
+		let fix: InsightFix | undefined = guidance ? undefined : insight.fix;
+		let anchorForApply: string | undefined = insight.currentAnchorText;
+		let anchorRangeForApply = { from: insight.source.from, to: insight.source.to };
+		let strictAnchor = false;
+		try {
 			if (!fix) {
-				btn.disabled = true;
-				btn.setText('Generating fix…');
-				btn.addClass('is-busy');
 				const generated = await requestAutoFix({
 					app,
 					settings: getSettings(),
 					insight,
 					notePath: editPath,
+					guidance,
 				});
-				btn.removeClass('is-busy');
-				if (!generated) {
-					btn.disabled = false;
-					btn.setText('Auto-fix failed — retry');
-					return;
-				}
-				fix = generated;
+				if (!generated) return false;
+				fix = generated.fix;
+				anchorForApply = generated.anchorText;
+				anchorRangeForApply = { from: generated.fix.from, to: generated.fix.to };
+				strictAnchor = true;
 			}
-			btn.disabled = true;
-			btn.setText('Applying…');
 			const result = await applyFix(app, editPath, fix, {
-				anchorText: insight.currentAnchorText,
+				anchorText: anchorForApply,
+				anchorRange: anchorRangeForApply,
+				strictAnchor,
 			});
-			if (result.ok) {
-				onApplied?.(insight.id);
-			} else {
-				btn.disabled = false;
-				btn.setText(hasFix ? 'Apply failed — retry' : 'Auto-fix failed — retry');
+			if (!result.ok) {
 				console.warn('[insights] apply failed:', result.reason);
+				return false;
 			}
-		};
+			onApplied?.(insight.id);
+			return true;
+		} catch (err) {
+			console.warn('[insights] apply flow failed:', err);
+			return false;
+		}
+	};
 
-		void runFlow();
+	btn.addEventListener('click', (evt) => {
+		evt.preventDefault();
+		evt.stopPropagation();
+		setBusy(btn, hasFix ? 'Applying…' : 'Generating fix…');
+		caret.disabled = true;
+		void runFlow().then((ok) => {
+			if (!ok) restoreBtn(true);
+		});
+	});
+
+	caret.addEventListener('click', (evt) => {
+		evt.preventDefault();
+		evt.stopPropagation();
+		const isOpen = !guidancePane.hasClass('is-hidden');
+		if (isOpen) {
+			guidancePane.addClass('is-hidden');
+		} else {
+			guidancePane.removeClass('is-hidden');
+			setTimeout(() => guidanceInput.focus(), 0);
+		}
+	});
+
+	submitGuidance.addEventListener('click', (evt) => {
+		evt.preventDefault();
+		evt.stopPropagation();
+		const guidance = guidanceInput.value.trim();
+		if (!guidance) {
+			guidanceInput.focus();
+			return;
+		}
+		setBusy(submitGuidance, 'Working…');
+		btn.disabled = true;
+		caret.disabled = true;
+		void runFlow(guidance).then((ok) => {
+			if (!ok) {
+				restoreSubmit(true);
+				btn.disabled = false;
+				caret.disabled = false;
+			}
+		});
+	});
+
+	guidanceInput.addEventListener('keydown', (evt) => {
+		if (evt.key === 'Enter' && (evt.metaKey || evt.ctrlKey)) {
+			evt.preventDefault();
+			submitGuidance.click();
+		}
 	});
 }
 

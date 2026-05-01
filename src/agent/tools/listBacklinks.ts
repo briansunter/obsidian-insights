@@ -8,6 +8,7 @@ interface BacklinksApi {
 }
 
 interface LinkPos {
+	link?: string;
 	position?: { start: { line: number }; end: { line: number } };
 }
 
@@ -68,7 +69,7 @@ export function listBacklinks(app: App) {
 					const linkPositions: LinkPos[] = [
 						...((linkerCache?.links ?? []) as LinkPos[]),
 						...((linkerCache?.embeds ?? []) as LinkPos[]),
-					];
+					].filter((lp) => pointsAtTarget(app, lp, src, path));
 					try {
 						const content = await app.vault.cachedRead(linkerFile);
 						const lines = content.split('\n');
@@ -93,4 +94,20 @@ export function listBacklinks(app: App) {
 			return { ok: true, path, backlinks: out.slice(0, 20) };
 		},
 	});
+}
+
+function pointsAtTarget(app: App, link: LinkPos, sourcePath: string, targetPath: string): boolean {
+	if (typeof link.link !== 'string') return false;
+	const rawTarget = stripSubpath(link.link);
+	const dest = app.metadataCache.getFirstLinkpathDest(rawTarget, sourcePath);
+	return dest?.path === targetPath || rawTarget === targetPath;
+}
+
+function stripSubpath(link: string): string {
+	const hash = link.indexOf('#');
+	const pipe = link.indexOf('|');
+	let end = link.length;
+	if (hash >= 0) end = Math.min(end, hash);
+	if (pipe >= 0) end = Math.min(end, pipe);
+	return link.slice(0, end);
 }

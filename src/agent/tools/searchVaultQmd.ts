@@ -143,8 +143,8 @@ async function runLexical(
 			(titleHit ? 2 : 0) +
 			(tagHit ? 2 : 0) +
 			(filenameHit ? 3 : 0);
-		const from = Math.max(1, bestLine === -1 ? 1 : bestLine);
-		const to = Math.min(lines.length, (bestLine === -1 ? 1 : bestLine) + 3);
+		const from = bestLine === -1 ? 1 : bestLine + 1;
+		const to = Math.min(lines.length, from + 2);
 		const snippet = lines.slice(from - 1, to).join('\n');
 
 		results.push({ file, score, from, to, snippet: truncate(snippet, 400) });

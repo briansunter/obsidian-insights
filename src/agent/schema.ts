@@ -3,14 +3,20 @@ import { z } from 'zod';
 export const InsightSourceSchema = z.union([
 	z.object({
 		kind: z.literal('current-note'),
-		from: z.number().int().nonnegative().describe('1-indexed start line in the current note'),
-		to: z.number().int().nonnegative().describe('1-indexed end line, inclusive'),
+		from: z.number().int().positive().describe('1-indexed start line in the current note'),
+		to: z.number().int().positive().describe('1-indexed end line, inclusive'),
+	}).refine((source) => source.to >= source.from, {
+		message: 'to must be greater than or equal to from',
+		path: ['to'],
 	}),
 	z.object({
 		kind: z.literal('vault-note'),
 		path: z.string().describe('vault-relative markdown path returned by a search tool'),
-		from: z.number().int().nonnegative(),
-		to: z.number().int().nonnegative(),
+		from: z.number().int().positive(),
+		to: z.number().int().positive(),
+	}).refine((source) => source.to >= source.from, {
+		message: 'to must be greater than or equal to from',
+		path: ['to'],
 	}),
 ]);
 
@@ -27,6 +33,9 @@ export const InsightFixSchema = z.object({
 		.max(120)
 		.optional()
 		.describe('Short label for the apply button, e.g. "Fix typo: fire → for"'),
+}).refine((fix) => fix.to >= fix.from, {
+	message: 'to must be greater than or equal to from',
+	path: ['to'],
 });
 
 export const InsightSchema = z.object({
@@ -66,10 +75,11 @@ export const RevisedInsightsParams = z.object({
 				body: z.string().min(1).max(1200).optional(),
 				source: InsightSourceSchema.optional(),
 				confidence: z.number().min(0).max(1).optional(),
+				fix: InsightFixSchema.nullable().optional(),
 			}),
 		)
 		.default([])
-		.describe('In-place edits to existing insights. Only include fields that change.'),
+		.describe('In-place edits to existing insights. Only include fields that change. Use fix: null to clear a stale one-click fix.'),
 	add: z
 		.array(InsightSchema)
 		.default([])

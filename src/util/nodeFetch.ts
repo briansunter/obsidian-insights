@@ -55,19 +55,6 @@ async function bodyToBuffer(body: BodyInit | null | undefined): Promise<Buffer |
 	return Buffer.from(JSON.stringify(body));
 }
 
-function scrubAuthForLog(headers: Record<string, string>): Record<string, string> {
-	const out: Record<string, string> = {};
-	for (const [k, v] of Object.entries(headers)) {
-		const lower = k.toLowerCase();
-		if (lower === 'authorization' || lower === 'x-api-key' || lower === 'api-key') {
-			out[k] = v.length > 8 ? v.slice(0, 8) + '…' : '***';
-		} else {
-			out[k] = v;
-		}
-	}
-	return out;
-}
-
 export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = (input, init) => {
 	const urlString =
 		typeof input === 'string'
@@ -93,10 +80,6 @@ export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promis
 			}
 
 			const method = init?.method ?? 'GET';
-			console.debug('[insights:fetch] →', method, url.href, {
-				headers: scrubAuthForLog(headers),
-				bodyBytes: bodyBuf?.byteLength ?? 0,
-			});
 
 			const req = lib.request(
 				{
@@ -114,31 +97,14 @@ export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promis
 						else if (typeof v === 'string') responseHeaders.set(k, v);
 					}
 
-					console.debug(
-						'[insights:fetch] ← status',
-						res.statusCode,
-						res.statusMessage,
-						'content-type:',
-						res.headers['content-type'],
-					);
-
-					const debugChunks: string[] = [];
-					let debugBytes = 0;
-
 					const stream = new ReadableStream<Uint8Array>({
 						start(controller) {
 							res.on('data', (chunk: Buffer) => {
-								if (debugBytes < 4096) {
-									debugChunks.push(chunk.toString('utf8'));
-									debugBytes += chunk.byteLength;
-								}
 								controller.enqueue(
 									new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
 								);
 							});
 							res.on('end', () => {
-								const preview = debugChunks.join('').slice(0, 1500);
-								console.debug('[insights:fetch] ← body preview (first 1.5KB):\n' + preview);
 								controller.close();
 							});
 							res.on('error', (err) => {

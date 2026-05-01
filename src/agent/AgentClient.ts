@@ -68,8 +68,8 @@ export class AgentClient {
 	async run(opts: RunOptions): Promise<void> {
 		const { app, settings, request, signal, callbacks, mode } = opts;
 		const start = Date.now();
-		const toolPaths = new Set<string>();
 		let submittedSomething = false;
+		let submittedCount = 0;
 
 		try {
 			const model = pickModel(settings);
@@ -118,7 +118,6 @@ export class AgentClient {
 						});
 						const result = await original(args, ctx);
 						const ok = !!(result && typeof result === 'object' && 'ok' in (result as Record<string, unknown>) && (result as { ok: unknown }).ok);
-						trackToolPaths(name, args, result, toolPaths);
 						callbacks.onThinkingStep?.({
 							kind: 'tool-result',
 							tool: name,
@@ -162,6 +161,7 @@ export class AgentClient {
 					execute: async ({ insights }) => {
 						submittedSomething = true;
 						const cleaned = cleanInsights(insights ?? []);
+						submittedCount = cleaned.length;
 						callbacks.onSubmitFull?.(cleaned);
 						return {
 							ok: true,
@@ -199,6 +199,7 @@ export class AgentClient {
 							.filter((d): d is string => typeof d === 'string');
 						const update = cleanUpdates(params.update ?? []);
 						const add = cleanInsights(params.add ?? []);
+						submittedCount = drop.length + update.length + add.length;
 						callbacks.onReviseOps?.({ drop, update, add });
 						return {
 							ok: true,
@@ -286,7 +287,7 @@ export class AgentClient {
 
 			callbacks.onThinkingStep?.({
 				kind: 'finish',
-				insightCount: 0,
+				insightCount: submittedCount,
 				durationMs: Date.now() - start,
 				at: Date.now(),
 			});
@@ -303,43 +304,6 @@ export class AgentClient {
 	resetSearchBackend(): void {
 		this.qmdAvailable = true;
 		this.qmdFailures = 0;
-	}
-}
-
-function trackToolPaths(name: string, args: unknown, result: unknown, set: Set<string>): void {
-	if (!result || typeof result !== 'object') return;
-	const r = result as Record<string, unknown>;
-	if ('hits' in r && Array.isArray(r.hits)) {
-		for (const h of r.hits) {
-			if (h && typeof h === 'object' && typeof (h as { path: unknown }).path === 'string') {
-				set.add((h as { path: string }).path);
-			}
-		}
-	}
-	if ('path' in r && typeof r.path === 'string') set.add(r.path);
-	if ('notes' in r && Array.isArray(r.notes)) {
-		for (const n of r.notes) {
-			if (n && typeof n === 'object' && typeof (n as { path: unknown }).path === 'string') {
-				set.add((n as { path: string }).path);
-			}
-		}
-	}
-	if ('backlinks' in r && Array.isArray(r.backlinks)) {
-		for (const b of r.backlinks) {
-			if (b && typeof b === 'object' && typeof (b as { path: unknown }).path === 'string') {
-				set.add((b as { path: string }).path);
-			}
-		}
-	}
-	if ('links' in r && Array.isArray(r.links)) {
-		for (const l of r.links) {
-			if (l && typeof l === 'object' && typeof (l as { target: unknown }).target === 'string') {
-				set.add((l as { target: string }).target);
-			}
-		}
-	}
-	if (name === 'read_note' && args && typeof args === 'object' && typeof (args as { path?: unknown }).path === 'string') {
-		set.add((args as { path: string }).path);
 	}
 }
 
@@ -401,6 +365,7 @@ function cleanUpdates(raw: unknown[]): ReviseOps['update'] {
 		body: z.string().min(1).max(1200).optional(),
 		source: InsightSchema.shape.source.optional(),
 		confidence: z.number().min(0).max(1).optional(),
+		fix: InsightSchema.shape.fix.nullable().optional(),
 	});
 	const out: ReviseOps['update'] = [];
 	for (const item of raw) {
@@ -432,4 +397,3 @@ function summarizeResult(result: unknown): string {
 	}
 	return 'ok';
 }
-

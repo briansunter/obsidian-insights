@@ -53,6 +53,8 @@ export class InsightsStore {
 			status: { kind: 'generating', mode, startedAt: Date.now() },
 			notePath,
 			model,
+			searchBackend: null,
+			thinking: [],
 		});
 	}
 
@@ -119,6 +121,12 @@ export class InsightsStore {
 	failRun(message: string): void {
 		this.update({
 			status: { kind: 'error', message },
+		});
+	}
+
+	abortRun(): void {
+		this.update({
+			status: { kind: 'aborted' },
 		});
 	}
 

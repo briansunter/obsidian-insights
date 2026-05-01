@@ -1,222 +1,234 @@
-import { generateObject, generateText, type LanguageModel } from 'ai';
-import { z } from 'zod';
+import { generateText } from 'ai';
 import { MarkdownView, TFile, type App } from 'obsidian';
 import type { Insight, InsightFix } from '../types';
 import type { InsightsSettings } from '../settings';
 import { pickModel } from './provider';
+import { driftScore } from '../util/levenshtein';
 
-const AutoFixSchema = z.object({
-	from: z.number().int().positive(),
-	to: z.number().int().positive(),
-	newText: z.string(),
-	description: z.string().max(120).optional(),
-});
-
-const SYSTEM_PROMPT = `You convert a writing-insight description into a concrete textual edit. Output the smallest surgical edit that fulfills the insight.
+const APPLY_SYSTEM_PROMPT = `You are an inline code-and-prose editor. You will be shown an insight describing a needed change, plus the LITERAL CURRENT CONTENT of the lines the insight points at. The user may have edited that content since the insight was generated — always work from the current content, not the original.
 
 Rules:
-- "from" and "to" are 1-indexed line numbers, inclusive.
-- "newText" is the LITERAL replacement text. Multi-line allowed. Preserve indentation/leading whitespace exactly. Empty string deletes the range.
-- Don't expand scope beyond what the insight asks for.
-- Don't reformat unrelated content.
-- If the insight is too vague to make a deterministic fix, still produce your best guess.`;
-
-const TEXT_MODE_INSTRUCTION = `\n\nRespond with ONLY a JSON object, no prose, no code fences, no markdown. Exact shape:
-{"from": <integer>, "to": <integer>, "newText": "<string>", "description": "<short label>"}`;
+- Output ONLY the rewritten content. No prose, no explanation, no quotes, no markdown code fences.
+- Apply the smallest surgical change that fulfills the insight. Don't reformat unrelated text.
+- Preserve indentation, leading whitespace, and any list markers (-, *, 1., etc.) exactly.
+- Keep blank lines as the user has them.
+- If the insight describes a typo or specific replacement, only change those words/phrases — leave the rest of the content identical.
+- If the user has already applied the suggested fix (the content already reflects what the insight asked for), output the current content unchanged.
+- If the insight is impossible to apply or doesn't make sense for the current content, output the current content unchanged.`;
 
 export interface AutoFixDeps {
 	app: App;
 	settings: InsightsSettings;
 	insight: Insight;
 	notePath: string;
+	guidance?: string;
 	signal?: AbortSignal;
 }
 
-export async function requestAutoFix(deps: AutoFixDeps): Promise<InsightFix | null> {
-	const { insight, notePath } = deps;
+export interface AutoFixResult {
+	fix: InsightFix;
+	anchorText: string;
+}
 
-	const noteText = await loadNoteText(deps.app, notePath);
-	if (noteText === null) {
-		console.warn('[insights] auto-fix: note not found:', notePath);
+export async function requestAutoFix(deps: AutoFixDeps): Promise<AutoFixResult | null> {
+	const { app, settings, insight, notePath, guidance, signal } = deps;
+
+	const view = await openOrFindView(app, notePath);
+	if (!view) {
+		console.warn('[insights] auto-fix: cannot open view for', notePath);
 		return null;
 	}
-	const lines = noteText.split('\n');
 
-	const src = insight.source;
-	const srcFromRaw = 'from' in src ? src.from : 1;
-	const srcToRaw = 'to' in src ? src.to : srcFromRaw;
-	const from = Math.max(1, Math.min(srcFromRaw, lines.length));
-	const to = Math.max(from, Math.min(srcToRaw, lines.length));
-	const ctxStart = Math.max(1, from - 5);
-	const ctxEnd = Math.min(lines.length, to + 5);
+	const lines = view.editor.getValue().split('\n');
+	if (lines.length === 0) return null;
 
-	const cited = lines.slice(from - 1, to).join('\n');
-	const surrounding = lines
-		.slice(ctxStart - 1, ctxEnd)
-		.map((l, i) => {
-			const lineNo = ctxStart + i;
-			const marker = lineNo >= from && lineNo <= to ? '>' : ' ';
-			return `${marker} ${pad(lineNo, lines.length)}: ${l}`;
-		})
-		.join('\n');
+	const located = locateRange(lines, insight);
+	if (!located) {
+		console.warn('[insights] auto-fix: could not locate cited range in current note');
+		return null;
+	}
 
-	const prompt = [
+	const { from, to } = located;
+	const currentContent = lines.slice(from - 1, to).join('\n');
+	const ctxStart = Math.max(1, from - 4);
+	const ctxEnd = Math.min(lines.length, to + 4);
+	const surroundingBefore = ctxStart < from ? lines.slice(ctxStart - 1, from - 1).join('\n') : '';
+	const surroundingAfter = to < ctxEnd ? lines.slice(to, ctxEnd).join('\n') : '';
+
+	const promptParts: string[] = [
 		`Insight to apply:`,
-		`Category: ${insight.category}`,
 		`Title: ${insight.title}`,
 		`Body: ${insight.body}`,
-		'',
-		`Cited lines (L${from}-L${to}):`,
-		'```',
-		cited,
-		'```',
-		'',
-		`Surrounding context (lines marked with > are the cited range):`,
-		'```',
-		surrounding,
-		'```',
-		'',
-		`Produce a fix object: { from, to, newText, description? }.`,
-		`from/to may equal the cited range, or expand/contract slightly if needed.`,
-		`description is a short label for an "Apply" button (e.g. "Fix typo: fire → for").`,
-	].join('\n');
-
-	const model = pickModel(deps.settings);
-
-	const stages: Array<() => Promise<InsightFix | null>> = [
-		() => stageStructuredOutput(model, prompt, deps.signal),
-		() => stageTextWithJson(model, prompt, deps.signal),
 	];
+	if (insight.fix?.description) {
+		promptParts.push(`Originally suggested as: ${insight.fix.description}`);
+	}
+	if (guidance && guidance.trim().length > 0) {
+		promptParts.push('');
+		promptParts.push(`User guidance for this fix (treat as a hard constraint):`);
+		promptParts.push(guidance.trim());
+	}
+	promptParts.push('');
+	if (surroundingBefore) {
+		promptParts.push('Lines BEFORE the cited range (do not include in output):');
+		promptParts.push('```');
+		promptParts.push(surroundingBefore);
+		promptParts.push('```');
+		promptParts.push('');
+	}
+	promptParts.push(
+		`CURRENT content of the cited range (lines L${from}-L${to}). Rewrite this:`,
+		'```',
+		currentContent,
+		'```',
+	);
+	if (surroundingAfter) {
+		promptParts.push('');
+		promptParts.push('Lines AFTER the cited range (do not include in output):');
+		promptParts.push('```');
+		promptParts.push(surroundingAfter);
+		promptParts.push('```');
+	}
+	promptParts.push('');
+	promptParts.push(
+		'Output ONLY the rewritten replacement for the cited range. No prose, no markdown fences, no explanation.',
+	);
 
-	for (const [i, stage] of stages.entries()) {
-		try {
-			const result = await stage();
-			if (result) {
-				const cleaned = clampToBounds(result, lines.length);
-				if (cleaned) {
-					console.debug(`[insights] auto-fix succeeded via stage ${i + 1}`);
-					return cleaned;
-				}
+	const prompt = promptParts.join('\n');
+
+	let raw: string;
+	try {
+		const result = await generateText({
+			model: pickModel(settings),
+			system: APPLY_SYSTEM_PROMPT,
+			prompt,
+			abortSignal: signal,
+			maxTokens: Math.max(1, settings.maxTokens),
+			temperature: 0.1,
+		});
+		raw = result.text ?? '';
+	} catch (err) {
+		console.warn('[insights] auto-fix: LLM call threw:', err);
+		return null;
+	}
+
+	const newText = stripCodeFences(raw);
+	if (newText.length === 0 && currentContent.length > 0) {
+		console.warn('[insights] auto-fix: model returned empty for non-empty range');
+		return null;
+	}
+
+	if (normalizeLineEndings(newText) === normalizeLineEndings(currentContent)) {
+		console.warn('[insights] auto-fix: model output identical to input — fix already applied or model declined');
+		return null;
+	}
+
+	const description = insight.fix?.description ?? insight.title;
+	return {
+		fix: { from, to, newText, description },
+		anchorText: currentContent,
+	};
+}
+
+function locateRange(lines: string[], insight: Insight): { from: number; to: number } | null {
+	const src = insight.source;
+	const srcFrom = 'from' in src ? src.from : 1;
+	const srcTo = 'to' in src ? src.to : srcFrom;
+	const fallbackFrom = clamp(srcFrom, 1, lines.length);
+	const fallbackTo = clamp(srcTo, fallbackFrom, lines.length);
+
+	if (insight.currentAnchorText && insight.currentAnchorText.trim().length > 0) {
+		const exact = findExact(lines, insight.currentAnchorText, fallbackFrom);
+		if (exact) return exact;
+		const fuzzy = findFuzzy(lines, insight.currentAnchorText, fallbackFrom, 0.4);
+		if (fuzzy) return fuzzy;
+		return null;
+	}
+
+	if (lines.length > 0) return { from: fallbackFrom, to: fallbackTo };
+	return null;
+}
+
+function findExact(lines: string[], anchor: string, preferLine: number): { from: number; to: number } | null {
+	const anchorLines = anchor.split('\n');
+	const first = anchorLines[0];
+	if (first === undefined) return null;
+	const matches: number[] = [];
+	for (let i = 0; i <= lines.length - anchorLines.length; i++) {
+		if (lines[i] !== first) continue;
+		let allMatch = true;
+		for (let k = 1; k < anchorLines.length; k++) {
+			if (lines[i + k] !== anchorLines[k]) {
+				allMatch = false;
+				break;
 			}
-		} catch (err) {
-			console.warn(`[insights] auto-fix stage ${i + 1} threw:`, err);
 		}
+		if (allMatch) matches.push(i + 1);
 	}
-
-	return null;
+	if (matches.length === 0) return null;
+	matches.sort((a, b) => Math.abs(a - preferLine) - Math.abs(b - preferLine));
+	const start = matches[0]!;
+	return { from: start, to: start + anchorLines.length - 1 };
 }
 
-async function stageStructuredOutput(
-	model: LanguageModel,
-	prompt: string,
-	signal: AbortSignal | undefined,
-): Promise<InsightFix | null> {
-	const result = await generateObject({
-		model,
-		schema: AutoFixSchema,
-		system: SYSTEM_PROMPT,
-		prompt,
-		abortSignal: signal,
-		maxTokens: 800,
-		temperature: 0.1,
-	});
-	return coerceFixObject(result.object);
-}
-
-async function stageTextWithJson(
-	model: LanguageModel,
-	prompt: string,
-	signal: AbortSignal | undefined,
-): Promise<InsightFix | null> {
-	const result = await generateText({
-		model,
-		system: SYSTEM_PROMPT + TEXT_MODE_INSTRUCTION,
-		prompt,
-		abortSignal: signal,
-		maxTokens: 800,
-		temperature: 0.1,
-	});
-	const raw = result.text.trim();
-	if (raw.length === 0) return null;
-	const candidates = extractJsonCandidates(raw);
-	for (const candidate of candidates) {
-		try {
-			const parsed = JSON.parse(candidate) as unknown;
-			const coerced = coerceFixObject(parsed);
-			if (coerced) return coerced;
-		} catch {
-			continue;
-		}
+function findFuzzy(
+	lines: string[],
+	anchor: string,
+	preferLine: number,
+	maxDrift: number,
+): { from: number; to: number } | null {
+	const anchorLines = anchor.split('\n');
+	const span = anchorLines.length;
+	let best: { line: number; score: number } | null = null;
+	for (let i = 0; i < lines.length - span + 1; i++) {
+		const candidate = lines.slice(i, i + span).join('\n');
+		const drift = driftScore(anchor, candidate);
+		if (drift > maxDrift) continue;
+		const dist = Math.abs(i + 1 - preferLine);
+		const score = drift + dist / Math.max(lines.length, 1);
+		if (!best || score < best.score) best = { line: i + 1, score };
 	}
-	return null;
+	if (!best) return null;
+	return { from: best.line, to: best.line + span - 1 };
 }
 
-function extractJsonCandidates(raw: string): string[] {
-	const out: string[] = [];
-
-	const stripped = raw
-		.replace(/^```(?:json)?\s*/i, '')
-		.replace(/\s*```\s*$/i, '')
-		.trim();
-	out.push(stripped);
-
-	const firstBrace = raw.indexOf('{');
-	const lastBrace = raw.lastIndexOf('}');
-	if (firstBrace >= 0 && lastBrace > firstBrace) {
-		out.push(raw.slice(firstBrace, lastBrace + 1));
-	}
-
-	return Array.from(new Set(out));
-}
-
-function coerceFixObject(raw: unknown): InsightFix | null {
-	if (!raw || typeof raw !== 'object') return null;
-	const o = raw as Record<string, unknown>;
-
-	const fromRaw = o.from ?? o.start ?? o.line ?? o.lineFrom ?? o.startLine;
-	const toRaw = o.to ?? o.end ?? o.lineTo ?? o.endLine ?? fromRaw;
-	const newTextRaw =
-		o.newText ?? o.text ?? o.replacement ?? o.content ?? o.body ?? o.replace ?? o.value;
-
-	const from = typeof fromRaw === 'number' ? Math.max(1, Math.floor(fromRaw)) : null;
-	const to = typeof toRaw === 'number' ? Math.max(from ?? 1, Math.floor(toRaw)) : from;
-	const newText = typeof newTextRaw === 'string' ? newTextRaw : null;
-
-	if (from === null || to === null || newText === null) return null;
-
-	const description = typeof o.description === 'string' ? o.description.slice(0, 120) : undefined;
-	return { from, to, newText, description };
-}
-
-function clampToBounds(fix: InsightFix, lineCount: number): InsightFix | null {
-	if (lineCount === 0) return null;
-	const from = Math.max(1, Math.min(fix.from, lineCount));
-	const to = Math.max(from, Math.min(fix.to, lineCount));
-	return { from, to, newText: fix.newText, description: fix.description };
-}
-
-async function loadNoteText(app: App, path: string): Promise<string | null> {
-	let view: MarkdownView | null = null;
+async function openOrFindView(app: App, path: string): Promise<MarkdownView | null> {
+	let found: MarkdownView | null = null;
 	app.workspace.iterateAllLeaves((leaf) => {
-		if (view) return;
+		if (found) return;
 		if (leaf.view instanceof MarkdownView && leaf.view.file?.path === path) {
-			view = leaf.view;
+			found = leaf.view;
 		}
 	});
-	if (view) return (view as MarkdownView).editor.getValue();
+	if (found) return found;
 
 	const file = app.vault.getAbstractFileByPath(path);
 	if (file instanceof TFile) {
-		try {
-			return await app.vault.cachedRead(file);
-		} catch {
-			return null;
-		}
+		await app.workspace.openLinkText(path, '', false);
+		app.workspace.iterateAllLeaves((leaf) => {
+			if (found) return;
+			if (leaf.view instanceof MarkdownView && leaf.view.file?.path === path) {
+				found = leaf.view;
+			}
+		});
 	}
-	return null;
+	return found;
 }
 
-function pad(n: number, max: number): string {
-	const w = String(max).length;
-	return String(n).padStart(w, '0');
+function stripCodeFences(s: string): string {
+	const withoutBom = s.replace(/^\uFEFF/, '');
+	const trimmed = withoutBom.trim();
+	const fence = trimmed.match(/^```[a-zA-Z]*\n([\s\S]*?)\n```$/);
+	if (fence) return fence[1] ?? '';
+	return withoutBom.replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+}
+
+function normalizeLineEndings(s: string): string {
+	return s.replace(/\r\n?/g, '\n');
+}
+
+function clamp(n: number, min: number, max: number): number {
+	if (n < min) return min;
+	if (n > max) return max;
+	return n;
 }

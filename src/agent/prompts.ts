@@ -34,7 +34,7 @@ You will be given:
 
 Call the revise_insights tool exactly once with three fields:
 - drop:   ids to remove. Always include every stale id you don't supersede via update.
-- update: ids that need title/body/source/fix revision (e.g. drift made the body wrong, or anchor moved). When updating an existing insight whose fix is now stale (because the user applied it or the anchor changed), include a fix in the update to refresh, or set fix to undefined if no longer relevant.
+- update: ids that need title/body/source/fix revision (e.g. drift made the body wrong, or anchor moved). When updating an existing insight whose fix is now stale (because the user applied it or the anchor changed), include a refreshed fix or set fix to null if no longer relevant.
 - add:    new insights for genuinely new content in the diff. Cite source.from/to using the AFTER-side line numbers. Include a fix field on add insights only when the suggested change is a concrete mechanical edit (typos, awkward wording, missing words). Skip fix for observational/suggestive insights.
 
 Rules:

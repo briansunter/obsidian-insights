@@ -28,6 +28,8 @@ interface RunCtx {
 	snapshotAtStart: RunSnapshot | null;
 	signal: AbortSignal;
 	mode: RunMode;
+	committed: boolean;
+	skippedReason: string | null;
 }
 
 export class InsightsRunner {
@@ -87,6 +89,7 @@ export class InsightsRunner {
 		});
 
 		if (decision.mode === 'reanchor-only' && reanchored) {
+			store.startRun(file.path, settings.model, 'reanchor-only');
 			store.pushThinkingStep({
 				kind: 'mode',
 				mode: decision.mode,
@@ -100,6 +103,7 @@ export class InsightsRunner {
 				lastMode: 'reanchor-only',
 			});
 			store.replaceInsights(reanchored.insights, file.path, settings.model, 'reanchor-only');
+			store.finishRun(reanchored.insights, 'reanchor-only');
 			return;
 		}
 
@@ -116,13 +120,6 @@ export class InsightsRunner {
 			return;
 		}
 
-		store.pushThinkingStep({
-			kind: 'mode',
-			mode: decision.mode,
-			reason: decision.reason,
-			at: Date.now(),
-		});
-
 		this.currentController?.abort();
 		const controller = new AbortController();
 		this.currentController = controller;
@@ -134,9 +131,17 @@ export class InsightsRunner {
 			snapshotAtStart: snapshot ? structuredClone(snapshot) : null,
 			signal: controller.signal,
 			mode: decision.mode,
+			committed: false,
+			skippedReason: null,
 		};
 
 		store.startRun(file.path, settings.model, decision.mode);
+		store.pushThinkingStep({
+			kind: 'mode',
+			mode: decision.mode,
+			reason: decision.reason,
+			at: Date.now(),
+		});
 
 		const request: RunRequest = {
 			notePath: file.path,
@@ -155,12 +160,12 @@ export class InsightsRunner {
 			onSubmitFull: (insights: Insight[]) => {
 				if (runCtx.mode !== 'full') return;
 				const enriched = this.attachAnchors(insights, text);
-				this.commitFull(runCtx, enriched, settings);
+				runCtx.committed = this.commitFull(runCtx, enriched, settings);
 			},
 			onReviseOps: (ops: ReviseOps) => {
 				if (runCtx.mode !== 'revise' || !reanchored) return;
 				const enrichedAdds = this.attachAnchors(ops.add, text);
-				this.commitRevise(
+				runCtx.committed = this.commitRevise(
 					runCtx,
 					{ ...ops, add: enrichedAdds },
 					settings,
@@ -173,6 +178,14 @@ export class InsightsRunner {
 			},
 			onDone: () => {
 				if (runCtx.signal.aborted) return;
+				if (!runCtx.committed) {
+					if (runCtx.skippedReason) {
+						store.abortRun();
+					} else {
+						store.failRun('The model finished without returning usable insights.');
+					}
+					return;
+				}
 				const finalInsights = this.snapshotByPath.get(runCtx.notePath)?.insights ?? [];
 				store.finishRun(finalInsights, runCtx.mode);
 			},
@@ -335,8 +348,8 @@ export class InsightsRunner {
 		});
 	}
 
-	private commitFull(runCtx: RunCtx, insights: Insight[], settings: InsightsSettings): void {
-		if (runCtx.signal.aborted) return;
+	private commitFull(runCtx: RunCtx, insights: Insight[], settings: InsightsSettings): boolean {
+		if (runCtx.signal.aborted || !this.ensureRunTextStillCurrent(runCtx)) return false;
 		const capped = capByConfidence(insights, settings.maxInsights);
 		this.snapshotByPath.set(runCtx.notePath, {
 			text: runCtx.textAtStart,
@@ -346,6 +359,7 @@ export class InsightsRunner {
 		});
 		this.lastFullAt = Date.now();
 		this.deps.store.replaceInsights(capped, runCtx.notePath, settings.model, 'full');
+		return true;
 	}
 
 	private commitRevise(
@@ -353,8 +367,8 @@ export class InsightsRunner {
 		ops: ReviseOps,
 		settings: InsightsSettings,
 		baseInsights: Insight[],
-	): void {
-		if (runCtx.signal.aborted) return;
+	): boolean {
+		if (runCtx.signal.aborted || !this.ensureRunTextStillCurrent(runCtx)) return false;
 
 		const lines = runCtx.textAtStart.split('\n');
 		const lineCount = lines.length;
@@ -374,7 +388,13 @@ export class InsightsRunner {
 
 		const updateMap = new Map<
 			string,
-			{ title?: string; body?: string; source?: Insight['source']; confidence?: number }
+			{
+				title?: string;
+				body?: string;
+				source?: Insight['source'];
+				confidence?: number;
+				fix?: Insight['fix'] | null;
+			}
 		>();
 		for (const u of ops.update) {
 			if (!knownIds.has(u.id)) {
@@ -431,6 +451,7 @@ export class InsightsRunner {
 				body: u.body ?? ins.body,
 				source: u.source ?? ins.source,
 				confidence: u.confidence ?? ins.confidence,
+				fix: u.fix === null ? undefined : u.fix ?? ins.fix,
 				lastTouchedAt: now,
 				isUpdated: true,
 			};
@@ -467,6 +488,30 @@ export class InsightsRunner {
 			add: adds.length,
 			rejected,
 		});
+		return true;
+	}
+
+	private ensureRunTextStillCurrent(runCtx: RunCtx): boolean {
+		const current = this.editorTextForPath(runCtx.notePath);
+		if (current === null || current === runCtx.textAtStart) return true;
+		runCtx.skippedReason = 'Note changed while insights were generating; ignored stale results.';
+		this.deps.store.pushThinkingStep({
+			kind: 'text',
+			text: runCtx.skippedReason,
+			at: Date.now(),
+		});
+		return false;
+	}
+
+	private editorTextForPath(path: string): string | null {
+		let text: string | null = null;
+		this.deps.app.workspace.iterateAllLeaves((leaf) => {
+			if (text !== null) return;
+			if (leaf.view instanceof MarkdownView && leaf.view.file?.path === path) {
+				text = leaf.view.editor.getValue();
+			}
+		});
+		return text;
 	}
 }
 
