@@ -1,99 +1,120 @@
-import {App, Editor, MarkdownView, Modal, Notice, Plugin} from 'obsidian';
-import {DEFAULT_SETTINGS, MyPluginSettings, SampleSettingTab} from "./settings";
+import { Plugin, WorkspaceLeaf } from 'obsidian';
+import {
+	DEFAULT_SETTINGS,
+	InsightsSettingTab,
+	type InsightsSettings,
+} from './settings';
+import { InsightsStore } from './runner/InsightsStore';
+import { InsightsRunner } from './runner/InsightsRunner';
+import { EditorWatcher } from './runner/EditorWatcher';
+import { INSIGHTS_VIEW_TYPE, InsightsView } from './ui/InsightsView';
 
-// Remember to rename these classes and interfaces!
+export default class InsightsPlugin extends Plugin {
+	settings!: InsightsSettings;
+	store!: InsightsStore;
+	runner!: InsightsRunner;
+	watcher!: EditorWatcher;
 
-export default class MyPlugin extends Plugin {
-	settings: MyPluginSettings;
-
-	async onload() {
+	async onload(): Promise<void> {
 		await this.loadSettings();
 
-		// This creates an icon in the left ribbon.
-		this.addRibbonIcon('dice', 'Sample', (evt: MouseEvent) => {
-			// Called when the user clicks the icon.
-			new Notice('This is a notice!');
+		this.store = new InsightsStore();
+		this.runner = new InsightsRunner({
+			app: this.app,
+			store: this.store,
+			getSettings: () => this.settings,
 		});
 
-		// This adds a status bar item to the bottom of the app. Does not work on mobile apps.
-		const statusBarItemEl = this.addStatusBarItem();
-		statusBarItemEl.setText('Status bar text');
-
-		// This adds a simple command that can be triggered anywhere
-		this.addCommand({
-			id: 'open-modal-simple',
-			name: 'Open modal (simple)',
-			callback: () => {
-				new SampleModal(this.app).open();
-			}
-		});
-		// This adds an editor command that can perform some operation on the current editor instance
-		this.addCommand({
-			id: 'replace-selected',
-			name: 'Replace selected content',
-			editorCallback: (editor: Editor, view: MarkdownView) => {
-				editor.replaceSelection('Sample editor command');
-			}
-		});
-		// This adds a complex command that can check whether the current state of the app allows execution of the command
-		this.addCommand({
-			id: 'open-modal-complex',
-			name: 'Open modal (complex)',
-			checkCallback: (checking: boolean) => {
-				// Conditions to check
-				const markdownView = this.app.workspace.getActiveViewOfType(MarkdownView);
-				if (markdownView) {
-					// If checking is true, we're simply "checking" if the command can be run.
-					// If checking is false, then we want to actually perform the operation.
-					if (!checking) {
-						new SampleModal(this.app).open();
-					}
-
-					// This command will only show up in Command Palette when the check function returns true
-					return true;
+		this.watcher = new EditorWatcher({
+			app: this.app,
+			getSettings: () => this.settings,
+			onTrigger: (reason) => {
+				if (reason === 'leaf-change') {
+					return;
 				}
-				return false;
-			}
+				void this.runner.run({ reason });
+			},
 		});
 
-		// This adds a settings tab so the user can configure various aspects of the plugin
-		this.addSettingTab(new SampleSettingTab(this.app, this));
+		this.registerView(
+			INSIGHTS_VIEW_TYPE,
+			(leaf: WorkspaceLeaf) =>
+				new InsightsView(leaf, {
+					store: this.store,
+					runner: this.runner,
+					getSettings: () => this.settings,
+					saveSettings: () => this.saveSettings(),
+				}),
+		);
 
-		// If the plugin hooks up any global DOM events (on parts of the app that doesn't belong to this plugin)
-		// Using this function will automatically remove the event listener when this plugin is disabled.
-		this.registerDomEvent(document, 'click', (evt: MouseEvent) => {
-			new Notice("Click");
+		this.addRibbonIcon('lightbulb', 'Open Insights sidebar', () => {
+			void this.activateView();
 		});
 
-		// When registering intervals, this function will automatically clear the interval when the plugin is disabled.
-		this.registerInterval(window.setInterval(() => console.log('setInterval'), 5 * 60 * 1000));
+		this.addCommand({
+			id: 'open-sidebar',
+			name: 'Open sidebar',
+			callback: () => {
+				void this.activateView();
+			},
+		});
 
+		this.addCommand({
+			id: 'regenerate-active-note',
+			name: 'Regenerate for active note',
+			callback: () => {
+				void this.runner.run({ force: true, reason: 'manual' });
+			},
+		});
+
+		this.addSettingTab(new InsightsSettingTab(this.app, this));
+
+		this.app.workspace.onLayoutReady(() => {
+			this.watcher.start();
+		});
+
+		this.register(() => this.watcher.stop());
+		this.register(() => this.runner.abort());
 	}
 
-	onunload() {
+	onunload(): void {
+		// View detach handled by Obsidian when plugin is disabled
 	}
 
-	async loadSettings() {
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<MyPluginSettings>);
+	async loadSettings(): Promise<void> {
+		const raw = (await this.loadData()) as Partial<InsightsSettings> | null;
+		this.settings = {
+			...DEFAULT_SETTINGS,
+			...(raw ?? {}),
+			enabledCategories: {
+				...DEFAULT_SETTINGS.enabledCategories,
+				...(raw?.enabledCategories ?? {}),
+			},
+		};
 	}
 
-	async saveSettings() {
+	async saveSettings(): Promise<void> {
 		await this.saveData(this.settings);
 	}
-}
 
-class SampleModal extends Modal {
-	constructor(app: App) {
-		super(app);
+	rebuildDebounce(): void {
+		this.watcher?.rebuildDebounce();
 	}
 
-	onOpen() {
-		let {contentEl} = this;
-		contentEl.setText('Woah!');
+	resetSearchBackend(): void {
+		this.runner?.resetSearchBackend();
 	}
 
-	onClose() {
-		const {contentEl} = this;
-		contentEl.empty();
+	private async activateView(): Promise<void> {
+		const { workspace } = this.app;
+		const existing = workspace.getLeavesOfType(INSIGHTS_VIEW_TYPE);
+		if (existing.length > 0) {
+			await workspace.revealLeaf(existing[0]!);
+			return;
+		}
+		const leaf = workspace.getRightLeaf(false);
+		if (!leaf) return;
+		await leaf.setViewState({ type: INSIGHTS_VIEW_TYPE, active: true });
+		await workspace.revealLeaf(leaf);
 	}
 }

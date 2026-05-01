@@ -1,7 +1,7 @@
 {
-	"name": "obsidian-sample-plugin",
-	"version": "1.0.0",
-	"description": "This is a sample plugin for Obsidian (https://obsidian.md)",
+	"name": "obsidian-insights",
+	"version": "0.1.0",
+	"description": "Live AI-generated insights, connections, and counter-arguments while you write.",
 	"main": "main.js",
 	"type": "module",
 	"scripts": {
@@ -24,6 +24,12 @@
 		"jiti": "2.6.1"
 	},
 	"dependencies": {
-		"obsidian": "latest"
+		"obsidian": "latest",
+		"ai": "^4.3.16",
+		"@ai-sdk/anthropic": "^1.2.10",
+		"@ai-sdk/openai": "^1.3.20",
+		"@ai-sdk/google": "^1.2.10",
+		"@ai-sdk/openai-compatible": "^0.2.10",
+		"zod": "^3.23.8"
 	}
 }

@@ -1,8 +1,256 @@
-/*
+.insights-root {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	padding: 0;
+	overflow: hidden;
+}
 
-This CSS file will be included with your plugin, and
-available in the app when your plugin is enabled.
+.insights-header {
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--background-modifier-border);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	flex-shrink: 0;
+}
 
-If your plugin does not need CSS, delete this file.
+.insights-status-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
 
-*/
+.insights-status-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--text-muted);
+	flex-shrink: 0;
+}
+
+.insights-status-dot.is-idle {
+	background: var(--text-muted);
+}
+
+.insights-status-dot.is-busy {
+	background: var(--interactive-accent);
+	animation: insights-pulse 1.2s ease-in-out infinite;
+}
+
+.insights-status-dot.is-error {
+	background: var(--text-error);
+}
+
+@keyframes insights-pulse {
+	0%, 100% { opacity: 0.4; }
+	50% { opacity: 1; }
+}
+
+.insights-status-label {
+	flex: 1;
+	font-size: 0.85em;
+	color: var(--text-normal);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.insights-backend-badge {
+	font-size: 0.7em;
+	color: var(--text-muted);
+	background: var(--background-secondary);
+	padding: 2px 6px;
+	border-radius: 3px;
+}
+
+.insights-regen-btn {
+	font-size: 0.8em;
+	padding: 3px 8px;
+}
+
+.insights-guidance-label {
+	font-size: 0.75em;
+	color: var(--text-muted);
+	display: block;
+	margin-bottom: 3px;
+}
+
+.insights-guidance-input {
+	width: 100%;
+	resize: vertical;
+	min-height: 36px;
+	font-size: 0.85em;
+	font-family: var(--font-text);
+	background: var(--background-primary);
+	color: var(--text-normal);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 4px;
+	padding: 5px 7px;
+	box-sizing: border-box;
+}
+
+.insights-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.insights-chip {
+	font-size: 0.7em;
+	padding: 2px 7px;
+	border-radius: 10px;
+	background: var(--background-secondary);
+	color: var(--text-muted);
+	border: 1px solid transparent;
+	white-space: nowrap;
+}
+
+.insights-chip--toggle {
+	cursor: pointer;
+}
+
+.insights-chip--toggle[data-active="false"] {
+	opacity: 0.4;
+	text-decoration: line-through;
+}
+
+.insights-chip--improvement       { background: var(--color-blue-rgb-light, rgba(59,130,246,0.15));  color: var(--color-blue, #3b82f6); }
+.insights-chip--next-idea         { background: rgba(34,197,94,0.15);  color: #22c55e; }
+.insights-chip--connection        { background: rgba(168,85,247,0.15); color: #a855f7; }
+.insights-chip--counter-argument  { background: rgba(239,68,68,0.15);  color: #ef4444; }
+.insights-chip--reference         { background: rgba(245,158,11,0.15); color: #f59e0b; }
+.insights-chip--custom            { background: var(--background-secondary); color: var(--text-muted); }
+
+.insights-body {
+	flex: 1;
+	overflow-y: auto;
+	padding: 8px 10px;
+}
+
+.insights-footer {
+	padding: 5px 12px;
+	font-size: 0.7em;
+	color: var(--text-faint);
+	border-top: 1px solid var(--background-modifier-border);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	flex-shrink: 0;
+}
+
+.insights-empty {
+	color: var(--text-muted);
+	font-size: 0.85em;
+	padding: 20px 10px;
+	text-align: center;
+}
+
+.insights-group {
+	margin-bottom: 14px;
+}
+
+.insights-group__heading {
+	font-size: 0.7em;
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+	color: var(--text-faint);
+	margin-bottom: 5px;
+	padding-left: 2px;
+}
+
+.insights-card {
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+	padding: 9px 11px;
+	margin-bottom: 8px;
+	transition: opacity 0.15s ease;
+}
+
+.insights-card--dim {
+	opacity: 0.5;
+}
+
+.insights-card__header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: 4px;
+}
+
+.insights-card__confidence {
+	font-size: 0.7em;
+	color: var(--text-faint);
+}
+
+.insights-card__title {
+	font-weight: 600;
+	font-size: 0.92em;
+	margin-bottom: 4px;
+	line-height: 1.3;
+}
+
+.insights-card__body {
+	font-size: 0.85em;
+	color: var(--text-normal);
+	line-height: 1.45;
+}
+
+.insights-card__body p { margin: 0 0 6px 0; }
+.insights-card__body p:last-child { margin-bottom: 0; }
+
+.insights-card__cite {
+	margin-top: 6px;
+}
+
+.insights-card__cite-btn {
+	background: transparent;
+	border: none;
+	font-size: 0.75em;
+	color: var(--text-accent);
+	cursor: pointer;
+	padding: 2px 0;
+	text-align: left;
+}
+
+.insights-card__cite-btn:hover {
+	text-decoration: underline;
+}
+
+.insights-skeleton {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 14px;
+	background: var(--background-secondary);
+	border-radius: 6px;
+}
+
+.insights-skeleton__line {
+	height: 10px;
+	background: var(--background-modifier-border);
+	border-radius: 3px;
+	animation: insights-shimmer 1.4s ease-in-out infinite;
+}
+
+.insights-skeleton__line.is-short {
+	width: 50%;
+}
+
+@keyframes insights-shimmer {
+	0%, 100% { opacity: 0.4; }
+	50% { opacity: 0.8; }
+}
+
+.insights-backend-badge.is-hidden {
+	display: none;
+}
+
+.insights-thinking {
+	font-size: 0.75em;
+	color: var(--text-faint);
+	font-style: italic;
+	padding: 6px 4px;
+	text-align: center;
+}
