@@ -42,6 +42,7 @@ export class InsightsView extends ItemView {
 	private chipsEl!: HTMLElement;
 	private guidanceEl!: HTMLTextAreaElement;
 	private regenBtn!: HTMLButtonElement;
+	private pauseBtn!: HTMLButtonElement;
 	private debouncedSaveGuidance: ReturnType<typeof debounce<[string]>>;
 
 	constructor(leaf: WorkspaceLeaf, deps: InsightsViewDeps) {
@@ -97,6 +98,14 @@ export class InsightsView extends ItemView {
 		this.modeBadge = statusRow.createSpan({ cls: 'insights-mode-badge' });
 		this.backendBadge = statusRow.createSpan({ cls: 'insights-backend-badge' });
 
+		this.pauseBtn = statusRow.createEl('button', {
+			cls: 'insights-pause-btn',
+			text: 'Pause',
+		});
+		this.pauseBtn.addEventListener('click', () => {
+			void this.togglePause();
+		});
+
 		this.regenBtn = statusRow.createEl('button', {
 			cls: 'insights-regen-btn',
 			text: 'Generate',
@@ -144,30 +153,43 @@ export class InsightsView extends ItemView {
 	}
 
 	private renderStatus(state: InsightsState): void {
-		this.statusDot.removeClass('is-idle', 'is-busy', 'is-error');
-		switch (state.status.kind) {
-			case 'idle':
-				this.statusDot.addClass('is-idle');
-				this.statusEl.setText('Idle');
-				break;
-			case 'generating':
-				this.statusDot.addClass('is-busy');
-				this.statusEl.setText(labelForMode(state.status.mode));
-				break;
-			case 'error':
-				this.statusDot.addClass('is-error');
-				this.statusEl.setText(`Error: ${state.status.message}`);
-				break;
-			case 'aborted':
-				this.statusDot.addClass('is-idle');
-				this.statusEl.setText('Aborted');
-				break;
+		const paused = this.deps.getSettings().paused;
+		this.statusDot.removeClass('is-idle', 'is-busy', 'is-error', 'is-paused');
+		if (paused && state.status.kind !== 'generating') {
+			this.statusDot.addClass('is-paused');
+			this.statusEl.setText('Paused');
+		} else {
+			switch (state.status.kind) {
+				case 'idle':
+					this.statusDot.addClass('is-idle');
+					this.statusEl.setText('Idle');
+					break;
+				case 'generating':
+					this.statusDot.addClass('is-busy');
+					this.statusEl.setText(labelForMode(state.status.mode));
+					break;
+				case 'error':
+					this.statusDot.addClass('is-error');
+					this.statusEl.setText(`Error: ${state.status.message}`);
+					break;
+				case 'aborted':
+					this.statusDot.addClass('is-idle');
+					this.statusEl.setText('Aborted');
+					break;
+			}
 		}
 
 		const isGenerating = state.status.kind === 'generating';
 		const hasInsights = state.insights.length > 0;
 		this.regenBtn.setText(isGenerating ? 'Generating…' : hasInsights ? 'Regenerate' : 'Generate');
 		this.regenBtn.disabled = isGenerating;
+
+		this.pauseBtn.setText(paused ? 'Resume' : 'Pause');
+		this.pauseBtn.toggleClass('is-paused', paused);
+		this.pauseBtn.setAttr(
+			'aria-label',
+			paused ? 'Resume insight generation' : 'Pause insight generation',
+		);
 
 		this.modeBadge.removeClass('is-hidden');
 		if (state.lastMode) {
@@ -283,6 +305,13 @@ export class InsightsView extends ItemView {
 
 	private filterInsights(insights: Insight[]): Insight[] {
 		return insights.filter((i) => this.filter[i.category] !== false);
+	}
+
+	private async togglePause(): Promise<void> {
+		const settings = this.deps.getSettings();
+		settings.paused = !settings.paused;
+		await this.deps.saveSettings();
+		this.renderStatus(this.deps.store.getState());
 	}
 }
 

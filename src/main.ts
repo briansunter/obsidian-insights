@@ -70,6 +70,14 @@ export default class InsightsPlugin extends Plugin {
 		});
 
 		this.addCommand({
+			id: 'toggle-pause',
+			name: 'Toggle pause',
+			callback: () => {
+				void this.togglePause();
+			},
+		});
+
+		this.addCommand({
 			id: 'test-vault-search',
 			name: 'Test vault search',
 			callback: () => {
@@ -126,6 +134,12 @@ export default class InsightsPlugin extends Plugin {
 
 	resetSearchBackend(): void {
 		this.runner?.resetSearchBackend();
+	}
+
+	private async togglePause(): Promise<void> {
+		this.settings.paused = !this.settings.paused;
+		await this.saveSettings();
+		new Notice(`Insights: ${this.settings.paused ? 'paused' : 'resumed'}.`);
 	}
 
 	private async testVaultSearch(): Promise<void> {

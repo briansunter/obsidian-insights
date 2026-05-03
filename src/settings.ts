@@ -11,6 +11,7 @@ export interface InsightsSettings {
 	baseUrl?: string;
 
 	autoRun: boolean;
+	paused: boolean;
 	debounceMs: number;
 	minDelta: number;
 	minNoteChars: number;
@@ -42,6 +43,7 @@ export const DEFAULT_SETTINGS: InsightsSettings = {
 	baseUrl: '',
 
 	autoRun: true,
+	paused: false,
 	debounceMs: 10000,
 	minDelta: 120,
 	minNoteChars: 40,
@@ -172,6 +174,16 @@ export class InsightsSettingTab extends PluginSettingTab {
 			.addToggle((t) =>
 				t.setValue(this.plugin.settings.autoRun).onChange(async (v) => {
 					this.plugin.settings.autoRun = v;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName('Pause')
+			.setDesc('Pause all insight generation. Persists across sessions. Manual regenerate still works.')
+			.addToggle((t) =>
+				t.setValue(this.plugin.settings.paused).onChange(async (v) => {
+					this.plugin.settings.paused = v;
 					await this.plugin.saveSettings();
 				}),
 			);

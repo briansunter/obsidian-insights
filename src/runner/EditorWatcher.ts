@@ -48,6 +48,7 @@ export class EditorWatcher {
 		const ref = workspace.on('editor-change', (_editor, info) => {
 			const settings = this.deps.getSettings();
 			if (!settings.autoRun) return;
+			if (settings.paused) return;
 			const view = workspace.getActiveViewOfType(MarkdownView);
 			if (!view) return;
 

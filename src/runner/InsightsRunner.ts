@@ -48,6 +48,8 @@ export class InsightsRunner {
 		const settings = getSettings();
 		const force = !!opts.force;
 
+		if (settings.paused && !force) return;
+
 		const view = this.findTargetMarkdownView();
 		const file = view?.file;
 		if (!view || !file) {
