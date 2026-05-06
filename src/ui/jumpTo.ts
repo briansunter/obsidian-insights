@@ -1,22 +1,6 @@
 import { MarkdownView, TFile, type App } from 'obsidian';
-
-function clamp(n: number, min: number, max: number): number {
-	if (n < min) return min;
-	if (n > max) return max;
-	return n;
-}
-
-function findMarkdownLeafForPath(app: App, path: string): MarkdownView | null {
-	let found: MarkdownView | null = null;
-	app.workspace.iterateAllLeaves((leaf) => {
-		if (found) return;
-		const v = leaf.view;
-		if (v instanceof MarkdownView && v.file?.path === path) {
-			found = v;
-		}
-	});
-	return found;
-}
+import { clamp } from '../util/clamp';
+import { findMarkdownView } from '../util/markdownView';
 
 async function ensureSourceMode(view: MarkdownView): Promise<void> {
 	const state = view.getState();
@@ -45,7 +29,7 @@ export async function jumpToPath(
 	fromOneIndexed: number,
 	toOneIndexed: number,
 ): Promise<void> {
-	let view = findMarkdownLeafForPath(app, path);
+	let view = findMarkdownView(app, path);
 
 	if (view) {
 		await app.workspace.revealLeaf(view.leaf);

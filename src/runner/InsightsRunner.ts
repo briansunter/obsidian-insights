@@ -6,6 +6,7 @@ import { AgentClient } from '../agent/AgentClient';
 import { reanchor, type ReanchorResult } from './reanchor';
 import { diff, estimateTokens, formatHunksForPrompt } from '../util/textDiff';
 import { driftScore } from '../util/levenshtein';
+import { clamp } from '../util/clamp';
 import { InsightsStore } from './InsightsStore';
 
 export interface RunnerDeps {
@@ -515,12 +516,6 @@ export class InsightsRunner {
 		});
 		return text;
 	}
-}
-
-function clamp(n: number, min: number, max: number): number {
-	if (n < min) return min;
-	if (n > max) return max;
-	return n;
 }
 
 function dedupeByAnchor(list: Insight[]): Insight[] {

@@ -1,6 +1,6 @@
 import { App, PluginSettingTab, Setting } from 'obsidian';
 import type InsightsPlugin from './main';
-import { ALL_CATEGORIES, type InsightCategory } from './types';
+import { ALL_CATEGORIES, CATEGORY_LABELS, type InsightCategory } from './types';
 
 export type ProviderId = 'anthropic' | 'openai' | 'google' | 'openrouter';
 
@@ -336,8 +336,7 @@ export class InsightsSettingTab extends PluginSettingTab {
 
 		for (const category of ALL_CATEGORIES) {
 			new Setting(containerEl)
-				.setName(category)
-				.setDesc('')
+				.setName(CATEGORY_LABELS[category])
 				.addSlider((s) =>
 					s
 						.setLimits(0, 5, 1)

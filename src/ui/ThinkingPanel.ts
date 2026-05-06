@@ -1,4 +1,6 @@
+import { setIcon } from 'obsidian';
 import type { ThinkingStep } from '../types';
+import { labelForMode } from '../types';
 
 export function renderThinkingPanel(
 	container: HTMLElement,
@@ -7,14 +9,22 @@ export function renderThinkingPanel(
 ): void {
 	container.empty();
 	container.addClass('insights-thinking-panel');
-	if (state.expanded) container.addClass('is-expanded');
-	else container.removeClass('is-expanded');
+	container.toggleClass('is-expanded', state.expanded);
 
-	const header = container.createDiv({ cls: 'insights-thinking-panel__header' });
+	const header = container.createDiv({
+		cls: 'insights-thinking-panel__header',
+		attr: { role: 'button', tabindex: '0', 'aria-expanded': String(state.expanded) },
+	});
 	header.addEventListener('click', () => onToggle());
+	header.addEventListener('keydown', (evt: KeyboardEvent) => {
+		if (evt.key === 'Enter' || evt.key === ' ') {
+			evt.preventDefault();
+			onToggle();
+		}
+	});
 
 	const chevron = header.createSpan({ cls: 'insights-thinking-panel__chevron' });
-	chevron.setText(state.expanded ? '▼' : '▶');
+	setIcon(chevron, 'chevron-right');
 
 	const label = header.createSpan({ cls: 'insights-thinking-panel__label' });
 	const lastStep = state.steps[state.steps.length - 1];
@@ -71,22 +81,9 @@ function buildHeaderLabel(steps: ThinkingStep[], busy: boolean, last?: ThinkingS
 	return `Thinking · ${tools} tool calls`;
 }
 
-function labelForMode(mode: string): string {
-	switch (mode) {
-		case 'full': return 'Full regenerate';
-		case 'revise': return 'Incremental revise';
-		case 'reanchor-only': return 'Re-anchor only';
-		default: return mode;
-	}
-}
-
 function renderStep(parent: HTMLElement, step: ThinkingStep): void {
 	const row = parent.createDiv({ cls: `insights-thinking-step kind-${step.kind}` });
-	const time = row.createSpan({
-		cls: 'insights-thinking-step__time',
-		text: formatTime(step.at),
-	});
-	void time;
+	row.createSpan({ cls: 'insights-thinking-step__time', text: formatTime(step.at) });
 	const body = row.createDiv({ cls: 'insights-thinking-step__body' });
 
 	switch (step.kind) {

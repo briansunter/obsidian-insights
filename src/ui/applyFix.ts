@@ -1,6 +1,8 @@
 import { MarkdownView, Notice, TFile, type App } from 'obsidian';
 import type { InsightFix } from '../types';
 import { driftScore } from '../util/levenshtein';
+import { clamp } from '../util/clamp';
+import { findMarkdownView } from '../util/markdownView';
 
 export type ApplyResult = { ok: true } | { ok: false; reason: string };
 
@@ -208,19 +210,3 @@ function findFuzzyAnchor(
 	return { from: best.line, to: best.line + span - 1 };
 }
 
-function findMarkdownView(app: App, path: string): MarkdownView | null {
-	let found: MarkdownView | null = null;
-	app.workspace.iterateAllLeaves((leaf) => {
-		if (found) return;
-		if (leaf.view instanceof MarkdownView && leaf.view.file?.path === path) {
-			found = leaf.view;
-		}
-	});
-	return found;
-}
-
-function clamp(n: number, min: number, max: number): number {
-	if (n < min) return min;
-	if (n > max) return max;
-	return n;
-}
