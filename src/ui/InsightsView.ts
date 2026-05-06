@@ -1,6 +1,6 @@
-import { ItemView, type WorkspaceLeaf } from 'obsidian';
-import type { Insight, InsightCategory, RunMode } from '../types';
-import { ALL_CATEGORIES } from '../types';
+import { ItemView, setIcon, type WorkspaceLeaf } from 'obsidian';
+import type { Insight, InsightCategory } from '../types';
+import { ALL_CATEGORIES, CATEGORY_LABELS, labelForMode } from '../types';
 import type { InsightsStore, InsightsState } from '../runner/InsightsStore';
 import type { InsightsRunner } from '../runner/InsightsRunner';
 import type { InsightsSettings } from '../settings';
@@ -16,15 +16,6 @@ export interface InsightsViewDeps {
 	getSettings: () => InsightsSettings;
 	saveSettings: () => Promise<void>;
 }
-
-const CATEGORY_LABELS: Record<InsightCategory, string> = {
-	improvement: 'Improvement',
-	'next-idea': 'Next idea',
-	connection: 'Connection',
-	'counter-argument': 'Counter',
-	reference: 'Reference',
-	custom: 'Other',
-};
 
 export class InsightsView extends ItemView {
 	private deps: InsightsViewDeps;
@@ -101,6 +92,7 @@ export class InsightsView extends ItemView {
 		this.pauseBtn = statusRow.createEl('button', {
 			cls: 'insights-pause-btn',
 			text: 'Pause',
+			attr: { 'aria-label': 'Pause insight generation' },
 		});
 		this.pauseBtn.addEventListener('click', () => {
 			void this.togglePause();
@@ -109,6 +101,7 @@ export class InsightsView extends ItemView {
 		this.regenBtn = statusRow.createEl('button', {
 			cls: 'insights-regen-btn',
 			text: 'Generate',
+			attr: { 'aria-label': 'Generate insights for the active note' },
 		});
 		this.regenBtn.addEventListener('click', () => {
 			void this.deps.runner.run({ force: true, reason: 'manual' });
@@ -121,6 +114,7 @@ export class InsightsView extends ItemView {
 			attr: {
 				placeholder: 'e.g. focus on technical accuracy, push back on weak claims',
 				rows: '2',
+				'aria-label': 'Default guidance for insight runs',
 			},
 		});
 		this.guidanceEl.value = this.deps.getSettings().defaultGuidance ?? '';
@@ -128,19 +122,26 @@ export class InsightsView extends ItemView {
 			this.debouncedSaveGuidance(this.guidanceEl.value);
 		});
 
-		this.chipsEl = header.createDiv({ cls: 'insights-chips' });
+		this.chipsEl = header.createDiv({
+			cls: 'insights-chips',
+			attr: { role: 'group', 'aria-label': 'Filter visible insight categories' },
+		});
 		for (const category of ALL_CATEGORIES) {
 			const chip = this.chipsEl.createEl('button', {
-				cls: 'insights-chip insights-chip--toggle',
+				cls: `insights-chip insights-chip--toggle insights-chip--${category}`,
 				text: CATEGORY_LABELS[category],
+				attr: {
+					'aria-pressed': 'true',
+					'aria-label': `Toggle ${CATEGORY_LABELS[category]} insights`,
+				},
 			});
 			chip.dataset.category = category;
 			chip.dataset.active = 'true';
 			chip.addEventListener('click', () => {
 				this.filter[category] = !this.filter[category];
 				chip.dataset.active = String(this.filter[category]);
-				const state = this.deps.store.getState();
-				this.renderBody(state);
+				chip.setAttr('aria-pressed', String(this.filter[category]));
+				this.renderBody(this.deps.store.getState());
 			});
 		}
 	}
@@ -234,17 +235,14 @@ export class InsightsView extends ItemView {
 			if (isGenerating) {
 				this.renderSkeleton();
 			} else if (state.status.kind === 'error') {
-				this.bodyEl.createDiv({
-					cls: 'insights-empty',
-					text: state.status.message,
-				});
+				this.renderEmpty('alert-circle', state.status.message);
 			} else {
-				this.bodyEl.createDiv({
-					cls: 'insights-empty',
-					text: settings.autoRun
+				this.renderEmpty(
+					'lightbulb',
+					settings.autoRun
 						? 'Type in a note for a moment and insights will appear here.'
-						: 'Auto-run is disabled. Click Regenerate to fetch insights for the active note.',
-				});
+						: 'Auto-run is disabled. Click Generate to fetch insights for the active note.',
+				);
 			}
 			return;
 		}
@@ -289,6 +287,13 @@ export class InsightsView extends ItemView {
 		skel.createDiv({ cls: 'insights-skeleton__line is-short' });
 	}
 
+	private renderEmpty(iconName: string, message: string): void {
+		const empty = this.bodyEl.createDiv({ cls: 'insights-empty' });
+		const icon = empty.createDiv({ cls: 'insights-empty__icon' });
+		setIcon(icon, iconName);
+		empty.createDiv({ text: message });
+	}
+
 	private renderInlineSpinner(): void {
 		this.bodyEl.createDiv({ cls: 'insights-thinking-trail', text: 'Looking for more…' });
 	}
@@ -296,11 +301,11 @@ export class InsightsView extends ItemView {
 	private renderFooter(state: InsightsState): void {
 		this.footerEl.empty();
 		const parts: string[] = [];
-		if (state.lastMode) parts.push(`mode: ${state.lastMode}`);
 		if (state.model) parts.push(state.model);
 		if (state.lastLatencyMs != null) parts.push(`${(state.lastLatencyMs / 1000).toFixed(1)}s`);
-		if (state.notePath) parts.push(state.notePath);
+		if (state.notePath) parts.push(basename(state.notePath));
 		this.footerEl.setText(parts.join(' · '));
+		if (state.notePath) this.footerEl.setAttr('title', state.notePath);
 	}
 
 	private filterInsights(insights: Insight[]): Insight[] {
@@ -315,10 +320,8 @@ export class InsightsView extends ItemView {
 	}
 }
 
-function labelForMode(mode: RunMode): string {
-	switch (mode) {
-		case 'full': return 'Full regenerate';
-		case 'revise': return 'Incremental';
-		case 'reanchor-only': return 'Re-anchor';
-	}
+function basename(path: string): string {
+	const slash = path.lastIndexOf('/');
+	const file = slash >= 0 ? path.slice(slash + 1) : path;
+	return file.replace(/\.md$/, '');
 }

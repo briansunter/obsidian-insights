@@ -1,18 +1,11 @@
-import { Component, MarkdownRenderer, MarkdownView, TFile, type App } from 'obsidian';
-import type { Insight, InsightCategory, InsightFix } from '../types';
+import { Component, MarkdownRenderer, TFile, setIcon, type App } from 'obsidian';
+import type { Insight, InsightFix } from '../types';
+import { CATEGORY_LABELS } from '../types';
 import type { InsightsSettings } from '../settings';
 import { jumpToPath } from './jumpTo';
 import { applyFix } from './applyFix';
 import { requestAutoFix } from '../agent/autoFix';
-
-const CATEGORY_LABELS: Record<InsightCategory, string> = {
-	improvement: 'Improvement',
-	'next-idea': 'Next idea',
-	connection: 'Connection',
-	'counter-argument': 'Counter',
-	reference: 'Reference',
-	custom: 'Note',
-};
+import { firstMarkdownPath } from '../util/markdownView';
 
 export interface InsightCardOptions {
 	insight: Insight;
@@ -53,9 +46,9 @@ export function renderInsightCard(container: HTMLElement, opts: InsightCardOptio
 	});
 	const dismissBtn = meta.createEl('button', {
 		cls: 'insights-card__dismiss',
-		text: '✕',
-		attr: { title: 'dismiss this insight' },
+		attr: { title: 'Dismiss this insight', 'aria-label': 'Dismiss this insight' },
 	});
+	setIcon(dismissBtn, 'x');
 	dismissBtn.addEventListener('click', (evt) => {
 		evt.preventDefault();
 		evt.stopPropagation();
@@ -121,17 +114,6 @@ function isPlaceholderPath(path: string): boolean {
 	);
 }
 
-function firstMarkdownPath(app: App): string | null {
-	let found: string | null = null;
-	app.workspace.iterateAllLeaves((leaf) => {
-		if (found) return;
-		if (leaf.view instanceof MarkdownView && leaf.view.file?.path) {
-			found = leaf.view.file.path;
-		}
-	});
-	return found;
-}
-
 interface FixButtonOptions {
 	insight: Insight;
 	app: App;
@@ -173,9 +155,9 @@ function renderFixControls(
 		cls: hasFix
 			? 'insights-card__apply-btn insights-card__fix-caret'
 			: 'insights-card__autofix-btn insights-card__fix-caret',
-		text: '▾',
-		attr: { title: 'Customize fix with guidance' },
+		attr: { title: 'Customize fix with guidance', 'aria-label': 'Customize fix with guidance' },
 	});
+	setIcon(caret, 'chevron-down');
 
 	const guidancePane = card.createDiv({ cls: 'insights-card__guidance-pane is-hidden' });
 	const guidanceInput = guidancePane.createEl('textarea', {

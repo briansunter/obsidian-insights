@@ -4,6 +4,8 @@ import type { Insight, InsightFix } from '../types';
 import type { InsightsSettings } from '../settings';
 import { pickModel } from './provider';
 import { driftScore } from '../util/levenshtein';
+import { clamp } from '../util/clamp';
+import { findMarkdownView } from '../util/markdownView';
 
 const APPLY_SYSTEM_PROMPT = `You are an inline code-and-prose editor. You will be shown an insight describing a needed change, plus the LITERAL CURRENT CONTENT of the lines the insight points at. The user may have edited that content since the insight was generated — always work from the current content, not the original.
 
@@ -193,26 +195,12 @@ function findFuzzy(
 }
 
 async function openOrFindView(app: App, path: string): Promise<MarkdownView | null> {
-	let found: MarkdownView | null = null;
-	app.workspace.iterateAllLeaves((leaf) => {
-		if (found) return;
-		if (leaf.view instanceof MarkdownView && leaf.view.file?.path === path) {
-			found = leaf.view;
-		}
-	});
-	if (found) return found;
-
+	const existing = findMarkdownView(app, path);
+	if (existing) return existing;
 	const file = app.vault.getAbstractFileByPath(path);
-	if (file instanceof TFile) {
-		await app.workspace.openLinkText(path, '', false);
-		app.workspace.iterateAllLeaves((leaf) => {
-			if (found) return;
-			if (leaf.view instanceof MarkdownView && leaf.view.file?.path === path) {
-				found = leaf.view;
-			}
-		});
-	}
-	return found;
+	if (!(file instanceof TFile)) return null;
+	await app.workspace.openLinkText(path, '', false);
+	return findMarkdownView(app, path);
 }
 
 function stripCodeFences(s: string): string {
@@ -227,8 +215,3 @@ function normalizeLineEndings(s: string): string {
 	return s.replace(/\r\n?/g, '\n');
 }
 
-function clamp(n: number, min: number, max: number): number {
-	if (n < min) return min;
-	if (n > max) return max;
-	return n;
-}

@@ -82,3 +82,20 @@ export const ALL_CATEGORIES: InsightCategory[] = [
 	'reference',
 	'custom',
 ];
+
+export const CATEGORY_LABELS: Record<InsightCategory, string> = {
+	improvement: 'Improvement',
+	'next-idea': 'Next idea',
+	connection: 'Connection',
+	'counter-argument': 'Counter',
+	reference: 'Reference',
+	custom: 'Note',
+};
+
+export function labelForMode(mode: RunMode): string {
+	switch (mode) {
+		case 'full': return 'Full regenerate';
+		case 'revise': return 'Incremental';
+		case 'reanchor-only': return 'Re-anchor';
+	}
+}
