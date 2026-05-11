@@ -14,14 +14,14 @@ export function levenshtein(a: string, b: string): number {
 		curr[0] = i;
 		for (let j = 1; j <= n; j++) {
 			const cost = a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1;
-			const ins = (curr[j - 1] ?? 0) + 1;
-			const del = (prev[j] ?? 0) + 1;
-			const sub = (prev[j - 1] ?? 0) + cost;
+			const ins = curr[j - 1]! + 1;
+			const del = prev[j]! + 1;
+			const sub = prev[j - 1]! + cost;
 			curr[j] = Math.min(ins, del, sub);
 		}
 		[prev, curr] = [curr, prev];
 	}
-	return prev[n] ?? 0;
+	return prev[n]!;
 }
 
 export function driftScore(original: string, current: string): number {

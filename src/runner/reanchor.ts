@@ -63,7 +63,7 @@ export function reanchor(
 function findCandidateStarts(lines: string[], anchor: string): number[] {
 	const anchorLines = anchor.split('\n');
 	const first = anchorLines[0];
-	if (first === undefined) return [];
+	if (!first) return [];
 
 	const candidates: number[] = [];
 	for (let i = 0; i < lines.length; i++) {
@@ -83,7 +83,7 @@ function findCandidateStarts(lines: string[], anchor: string): number[] {
 	const trimmedAnchor = first.trim();
 	if (trimmedAnchor.length < 12) return [];
 	for (let i = 0; i < lines.length; i++) {
-		if ((lines[i] ?? '').trim() === trimmedAnchor) candidates.push(i + 1);
+		if (lines[i]!.trim() === trimmedAnchor) candidates.push(i + 1);
 	}
 	return candidates;
 }

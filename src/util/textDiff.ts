@@ -37,8 +37,8 @@ function buildLcs(a: number[], b: number[]): number[][] {
 		const row = dp[i]!;
 		const prev = dp[i - 1]!;
 		for (let j = 1; j <= n; j++) {
-			if (a[i - 1] === b[j - 1]) row[j] = (prev[j - 1] ?? 0) + 1;
-			else row[j] = Math.max(prev[j] ?? 0, row[j - 1] ?? 0);
+			if (a[i - 1] === b[j - 1]) row[j] = prev[j - 1]! + 1;
+			else row[j] = Math.max(prev[j]!, row[j - 1]!);
 		}
 	}
 	return dp;
@@ -53,7 +53,7 @@ function backtrack(dp: number[][], a: number[], b: number[], m: number, n: numbe
 			ops.push({ kind: 'eq', oldIdx: i - 1, newIdx: j - 1 });
 			i--;
 			j--;
-		} else if ((dp[i - 1]?.[j] ?? 0) >= (dp[i]?.[j - 1] ?? 0)) {
+		} else if (dp[i - 1]![j]! >= dp[i]![j - 1]!) {
 			ops.push({ kind: 'del', oldIdx: i - 1 });
 			i--;
 		} else {

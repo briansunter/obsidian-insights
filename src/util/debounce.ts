@@ -16,11 +16,9 @@ export function debounce<Args extends unknown[]>(
 		if (timer !== null) clearTimeout(timer);
 		timer = setTimeout(() => {
 			timer = null;
-			if (lastArgs) {
-				const a = lastArgs;
-				lastArgs = null;
-				fn(...a);
-			}
+			const a = lastArgs!;
+			lastArgs = null;
+			fn(...a);
 		}, waitMs);
 	}) as Debounced<Args>;
 

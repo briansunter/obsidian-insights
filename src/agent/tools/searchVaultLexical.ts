@@ -77,7 +77,7 @@ export function searchVaultLexical(deps: LexicalToolDeps) {
 				let bestLine = -1;
 				let bestLineScore = 0;
 				for (let i = 0; i < lines.length; i++) {
-					const line = (lines[i] ?? '').toLowerCase();
+					const line = lines[i]!.toLowerCase();
 					let s = 0;
 					for (const t of queryTokens) if (line.includes(t)) s++;
 					if (s > bestLineScore) {
