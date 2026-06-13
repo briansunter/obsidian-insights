@@ -129,10 +129,6 @@ describe('reanchor', () => {
 			originalAnchorText: 'original anchor text',
 			currentAnchorText: 'original anchor text',
 		});
-		// The exact text is found but it differs from the original
-		const text = 'original anchor text modified substantially with extra content';
-		// Use trimmed fallback: "original anchor text" is longer than 12 chars
-		// First, exact match won't find it; trimmed match at line 1 might
 		const result2 = reanchor([insight], 'original anchor text', { driftThreshold: 0 });
 		// drift of identical = 0, so no drifted
 		expect(result2.driftedIds.size).toBe(0);
@@ -231,5 +227,41 @@ describe('reanchor', () => {
 		const result = reanchor([i1, i2, i3], text, OPTS);
 		expect(result.resolvedCount).toBe(2);
 		expect(result.staleIds.has('i3')).toBe(true);
+	});
+
+	// Regression: trimmed-fallback used to only verify the FIRST anchor line, so a
+	// multi-line anchor could be re-anchored to a location where subsequent lines
+	// don't match at all.
+	it('trimmed fallback does not match when remaining lines differ (regression)', () => {
+		// Anchor: two lines, first line long enough to trigger trimmed fallback (>= 12 chars).
+		// The document has the trimmed first line at two positions, but only the second
+		// position has the correct second line.
+		const anchor = '  long anchor line  \n  correct second  ';
+		const insight = makeInsight({
+			source: { kind: 'current-note', from: 1, to: 2 },
+			currentAnchorText: anchor,
+			originalAnchorText: anchor,
+		});
+		// Line 1 trims to "long anchor line", line 2 is wrong; line 3 trims correctly, line 4 matches.
+		const text = '  long anchor line  \nwrong second line\n  long anchor line  \n  correct second  \ntrailer';
+		const result = reanchor([insight], text, OPTS);
+		expect(result.resolvedCount).toBe(1);
+		const src = result.insights[0]!.source as { kind: 'current-note'; from: number; to: number };
+		// Must pick line 3, not line 1 (which has a non-matching second line)
+		expect(src.from).toBe(3);
+	});
+
+	it('trimmed fallback marks stale when no position has matching remaining lines', () => {
+		// Anchor with long first line but second line never matches any trimmed candidate
+		const anchor = '  long anchor line  \n  never matches  ';
+		const insight = makeInsight({
+			source: { kind: 'current-note', from: 1, to: 2 },
+			currentAnchorText: anchor,
+			originalAnchorText: anchor,
+		});
+		const text = '  long anchor line  \nwrong second\n  long anchor line  \nalso wrong';
+		const result = reanchor([insight], text, OPTS);
+		expect(result.staleIds.has('test-id')).toBe(true);
+		expect(result.resolvedCount).toBe(0);
 	});
 });

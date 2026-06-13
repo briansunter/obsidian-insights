@@ -127,18 +127,27 @@ export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promis
 				},
 			);
 
-			req.on('error', (err) => reject(err));
+			req.on('error', (err) => {
+				// Swallow the destroy error when an abort already rejected the promise.
+				if ((err as NodeJS.ErrnoException).code === 'ERR_STREAM_DESTROYED') return;
+				reject(err);
+			});
 
 			const signal = init?.signal;
 			if (signal) {
 				if (signal.aborted) {
-					req.destroy(new Error('aborted'));
+					req.destroy();
 					reject(new DOMException('Aborted', 'AbortError'));
 					return;
 				}
-				signal.addEventListener('abort', () => {
-					req.destroy(new Error('aborted'));
-				});
+				signal.addEventListener(
+					'abort',
+					() => {
+						req.destroy();
+						reject(new DOMException('Aborted', 'AbortError'));
+					},
+					{ once: true },
+				);
 			}
 
 			if (bodyBuf) req.end(bodyBuf);

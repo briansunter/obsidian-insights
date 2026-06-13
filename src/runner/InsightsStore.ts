@@ -58,10 +58,6 @@ export class InsightsStore {
 		});
 	}
 
-	resetThinking(): void {
-		this.update({ thinking: [] });
-	}
-
 	setSearchBackend(backend: SearchBackend): void {
 		this.update({ searchBackend: backend });
 	}
@@ -105,10 +101,12 @@ export class InsightsStore {
 		return out;
 	}
 
-	finishRun(insights: Insight[], mode: RunMode): void {
+	finishRun(mode: RunMode): void {
 		const startedAt =
 			this.state.status.kind === 'generating' ? this.state.status.startedAt : Date.now();
-		const filtered = insights.filter((i) => !this.state.dismissedIds.has(i.id));
+		// Use the already-merged state.insights, which carry the isNew/isUpdated flags
+		// computed by replaceInsights.
+		const filtered = this.state.insights.filter((i) => !this.state.dismissedIds.has(i.id));
 		this.update({
 			status: { kind: 'idle' },
 			insights: filtered,
@@ -153,5 +151,10 @@ export class InsightsStore {
 	clearTransientFlags(): void {
 		const cleared = this.state.insights.map((i) => ({ ...i, isNew: false, isUpdated: false }));
 		this.update({ insights: cleared });
+	}
+
+	/** Emit a no-payload update so subscribers (e.g. the sidebar) re-render. */
+	refresh(): void {
+		this.update({});
 	}
 }

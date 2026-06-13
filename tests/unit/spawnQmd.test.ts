@@ -26,7 +26,8 @@ function createMockProcess(opts: {
 		kill: vi.fn(),
 	} as unknown as ChildProcess;
 
-	const _on = proc.on as ReturnType<typeof vi.fn>;
+	// eslint-disable-next-line @typescript-eslint/unbound-method
+	const _on = vi.mocked(proc.on);
 
 	_on.mockImplementation((event: string, handler: (...args: unknown[]) => void) => {
 		if (event === 'error' && opts.errorCode) {

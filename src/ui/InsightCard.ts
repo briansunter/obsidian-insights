@@ -1,18 +1,10 @@
 import { Component, MarkdownRenderer, MarkdownView, TFile, type App } from 'obsidian';
-import type { Insight, InsightCategory, InsightFix } from '../types';
+import type { Insight, InsightFix } from '../types';
 import type { InsightsSettings } from '../settings';
 import { jumpToPath } from './jumpTo';
 import { applyFix } from './applyFix';
 import { requestAutoFix } from '../agent/autoFix';
-
-const CATEGORY_LABELS: Record<InsightCategory, string> = {
-	improvement: 'Improvement',
-	'next-idea': 'Next idea',
-	connection: 'Connection',
-	'counter-argument': 'Counter',
-	reference: 'Reference',
-	custom: 'Note',
-};
+import { CATEGORY_LABELS } from './labels';
 
 export interface InsightCardOptions {
 	insight: Insight;

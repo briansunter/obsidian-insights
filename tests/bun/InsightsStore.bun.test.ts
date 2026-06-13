@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, expect, beforeEach } from 'bun:test';
 import { InsightsStore } from '../../src/runner/InsightsStore';
 import type { Insight } from '../../src/types';
 
@@ -39,7 +39,7 @@ describe('InsightsStore (bun)', () => {
 
 	it('finishRun sets idle status', () => {
 		store.startRun('test.md', 'claude', 'full');
-		store.finishRun([], 'full');
+		store.finishRun('full');
 		expect(store.getState().status.kind).toBe('idle');
 	});
 
@@ -54,21 +54,24 @@ describe('InsightsStore (bun)', () => {
 	});
 
 	it('dismissInsight removes insight and tracks id', () => {
-		store.finishRun([makeInsight('a'), makeInsight('b')], 'full');
+		store.replaceInsights([makeInsight('a'), makeInsight('b')], 'note.md', 'claude', 'full');
+		store.finishRun('full');
 		store.dismissInsight('a');
 		expect(store.getState().insights).toHaveLength(1);
 		expect(store.getState().dismissedIds.has('a')).toBe(true);
 	});
 
 	it('clearForNote resets state for different note', () => {
-		store.finishRun([makeInsight('x')], 'full');
+		store.replaceInsights([makeInsight('x')], 'note.md', 'claude', 'full');
+		store.finishRun('full');
 		store.clearForNote('other.md');
 		expect(store.getState().insights).toHaveLength(0);
 	});
 
 	it('clearForNote is a no-op for same note', () => {
 		store.startRun('note.md', 'claude', 'full');
-		store.finishRun([makeInsight('x')], 'full');
+		store.replaceInsights([makeInsight('x')], 'note.md', 'claude', 'full');
+		store.finishRun('full');
 		store.clearForNote('note.md');
 		expect(store.getState().insights).toHaveLength(1);
 	});

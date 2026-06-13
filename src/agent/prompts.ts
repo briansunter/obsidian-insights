@@ -45,7 +45,10 @@ Rules:
 - Only ids from the digest are valid for drop/update.
 - After calling revise_insights, end your turn.`;
 
-export function buildUserPrompt(req: RunRequest, opts: { maxInsights: number }): string {
+export function buildUserPrompt(
+	req: RunRequest,
+	opts: { maxInsights: number; categoryTargets?: Partial<Record<InsightCategory, number>> },
+): string {
 	const enabled = req.enabledCategories.join(', ');
 	const numbered = numberLines(req.noteText);
 	const guidance = req.guidance.trim();
@@ -55,6 +58,19 @@ export function buildUserPrompt(req: RunRequest, opts: { maxInsights: number }):
 	parts.push(`Cursor is near line ${req.cursorLine + 1}.`);
 	parts.push(`Enabled categories: ${enabled}`);
 	parts.push(`Return at most ${opts.maxInsights} insights.`);
+
+	if (opts.categoryTargets) {
+		const targetEntries = req.enabledCategories
+			.map((c) => {
+				const t = opts.categoryTargets![c];
+				return t !== undefined && t > 0 ? `${c}: ${t}` : null;
+			})
+			.filter((e): e is string => e !== null);
+		if (targetEntries.length > 0) {
+			parts.push(`Category targets: ${targetEntries.join(', ')} — total capped at ${opts.maxInsights}.`);
+		}
+	}
+
 	if (guidance.length > 0) {
 		parts.push('');
 		parts.push('User guidance (treat as priority):');
@@ -139,8 +155,3 @@ function numberLines(text: string): string {
 		.join('\n');
 }
 
-export function categoriesForGuidance(req: RunRequest): InsightCategory[] {
-	return req.enabledCategories.length > 0
-		? req.enabledCategories
-		: (['improvement', 'next-idea', 'connection', 'counter-argument', 'reference'] as InsightCategory[]);
-}

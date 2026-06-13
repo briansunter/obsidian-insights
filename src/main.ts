@@ -139,6 +139,7 @@ export default class InsightsPlugin extends Plugin {
 	private async togglePause(): Promise<void> {
 		this.settings.paused = !this.settings.paused;
 		await this.saveSettings();
+		this.store.refresh();
 		new Notice(`Insights: ${this.settings.paused ? 'paused' : 'resumed'}.`);
 	}
 

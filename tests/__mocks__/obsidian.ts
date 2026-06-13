@@ -50,7 +50,7 @@ export class Setting {
 }
 
 export class TextComponent {
-	inputEl = mockEl('input') as HTMLInputElement;
+	inputEl = mockEl('input');
 	setValue(_v: string): this { return this; }
 	getValue(): string { return this.inputEl.value; }
 	setPlaceholder(_p: string): this { return this; }
@@ -65,7 +65,7 @@ export class ToggleComponent {
 }
 
 export class DropdownComponent {
-	selectEl = mockEl('select') as HTMLSelectElement;
+	selectEl = mockEl('select');
 	addOption(_value: string, _display: string): this { return this; }
 	setValue(_v: string): this { return this; }
 	getValue(): string { return this.selectEl.value; }
@@ -73,7 +73,7 @@ export class DropdownComponent {
 }
 
 export class SliderComponent {
-	sliderEl = mockEl('input') as HTMLInputElement;
+	sliderEl = mockEl('input');
 	setLimits(_min: number, _max: number, _step: number): this { return this; }
 	setValue(_v: number): this { return this; }
 	getValue(): number { return 0; }
@@ -87,9 +87,11 @@ export class Notice {
 
 export class MarkdownRenderer {
 	static async render(_app: App, source: string, el: HTMLElement, _path: string, _component: Component): Promise<void> {
+		// eslint-disable-next-line @microsoft/sdl/no-inner-html
 		el.innerHTML = source;
 	}
 	static async renderMarkdown(_source: string, el: HTMLElement, _path: string, _component: Component): Promise<void> {
+		// eslint-disable-next-line @microsoft/sdl/no-inner-html
 		el.innerHTML = _source;
 	}
 }
@@ -234,9 +236,10 @@ function mockEl<K extends keyof HTMLElementTagNameMap>(tag: K): HTMLElementTagNa
 }
 
 function createNodeStub(tag: string): HTMLElement {
+	const childNodes: HTMLElement[] = [];
 	const el = {
 		tagName: tag.toUpperCase(),
-		children: [] as HTMLElement[],
+		children: childNodes,
 		classList: { add: () => {}, remove: () => {}, contains: () => false, toggle: () => {} },
 		dataset: {} as DOMStringMap,
 		style: {} as CSSStyleDeclaration,
@@ -244,7 +247,7 @@ function createNodeStub(tag: string): HTMLElement {
 		textContent: '',
 		addEventListener: () => {},
 		removeEventListener: () => {},
-		appendChild: (child: HTMLElement) => { el.children.push(child); return child; },
+		appendChild: (child: HTMLElement) => { childNodes.push(child); return child; },
 		setAttribute: () => {},
 		getAttribute: () => null,
 		hasAttribute: () => false,
@@ -252,7 +255,7 @@ function createNodeStub(tag: string): HTMLElement {
 		createDiv: (opts?: CreateElOpts) => createNodeStubWithOpts('div', opts),
 		createEl: (tag: string, opts?: CreateElOpts) => createNodeStubWithOpts(tag, opts),
 		createSpan: (opts?: CreateElOpts) => createNodeStubWithOpts('span', opts),
-		empty: () => { el.children = []; el.innerHTML = ''; },
+		empty: () => { childNodes.length = 0; el.innerHTML = ''; },
 		setText: (text: string) => { el.textContent = text; },
 		addClass: (cls: string) => { el.classList.add(cls); },
 		removeClass: (cls: string) => { el.classList.remove(cls); },
@@ -309,7 +312,7 @@ function addObsidianMethods(el: HTMLElement): void {
 		el.appendChild(child);
 		return child;
 	};
-	proto['createSpan'] = (opts?: CreateElOpts) => proto['createEl']('span', opts);
+	proto['createSpan'] = (opts?: CreateElOpts) => (proto['createEl'] as (tag: string, opts?: CreateElOpts) => HTMLElement)('span', opts);
 	proto['empty'] = () => { while (el.firstChild) el.removeChild(el.firstChild); };
 	proto['setText'] = (text: string) => { el.textContent = text; };
 	proto['addClass'] = (cls: string) => el.classList.add(cls);

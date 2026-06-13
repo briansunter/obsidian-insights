@@ -185,6 +185,7 @@ export class InsightsSettingTab extends PluginSettingTab {
 				t.setValue(this.plugin.settings.paused).onChange(async (v) => {
 					this.plugin.settings.paused = v;
 					await this.plugin.saveSettings();
+					this.plugin.store.refresh();
 				}),
 			);
 

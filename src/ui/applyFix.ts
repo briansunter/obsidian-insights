@@ -1,6 +1,6 @@
 import { MarkdownView, Notice, TFile, type App } from 'obsidian';
 import type { InsightFix } from '../types';
-import { driftScore } from '../util/levenshtein';
+import { clamp, findExactInLines, findFuzzyInLines } from '../util/anchors';
 
 export type ApplyResult = { ok: true } | { ok: false; reason: string };
 
@@ -151,61 +151,12 @@ function locateAnchor(
 	preferLine: number,
 	strict: boolean,
 ): { from: number; to: number } | null {
-	const exact = findExactAnchor(editor, anchorText, preferLine);
+	const lineCount = editor.lineCount();
+	const lines = Array.from({ length: lineCount }, (_, i) => editor.getLine(i));
+	const exact = findExactInLines(lines, anchorText, preferLine);
 	if (exact) return exact;
 	if (strict) return null;
-	return findFuzzyAnchor(editor, anchorText, preferLine);
-}
-
-function findExactAnchor(
-	editor: EditorLike,
-	anchorText: string,
-	preferLine: number,
-): { from: number; to: number } | null {
-	const anchorLines = anchorText.split('\n');
-	const first = anchorLines[0];
-	if (first === undefined) return null;
-	const lineCount = editor.lineCount();
-	const matches: number[] = [];
-	for (let i = 0; i <= lineCount - anchorLines.length; i++) {
-		if (editor.getLine(i) !== first) continue;
-		let allMatch = true;
-		for (let k = 1; k < anchorLines.length; k++) {
-			if (editor.getLine(i + k) !== anchorLines[k]) {
-				allMatch = false;
-				break;
-			}
-		}
-		if (allMatch) matches.push(i + 1);
-	}
-	if (matches.length === 0) return null;
-	matches.sort((a, b) => Math.abs(a - preferLine) - Math.abs(b - preferLine));
-	const start = matches[0]!;
-	return { from: start, to: start + anchorLines.length - 1 };
-}
-
-function findFuzzyAnchor(
-	editor: EditorLike,
-	anchorText: string,
-	preferLine: number,
-	maxDriftScore = 0.4,
-): { from: number; to: number } | null {
-	const anchorLines = anchorText.split('\n');
-	const lineCount = editor.lineCount();
-	const span = anchorLines.length;
-	let best: { line: number; score: number } | null = null;
-	for (let i = 0; i < lineCount - span + 1; i++) {
-		const candidate = [];
-		for (let k = 0; k < span; k++) candidate.push(editor.getLine(i + k));
-		const candText = candidate.join('\n');
-		const drift = driftScore(anchorText, candText);
-		if (drift > maxDriftScore) continue;
-		const distance = Math.abs(i + 1 - preferLine);
-		const score = drift + distance / Math.max(lineCount, 1);
-		if (!best || score < best.score) best = { line: i + 1, score };
-	}
-	if (!best) return null;
-	return { from: best.line, to: best.line + span - 1 };
+	return findFuzzyInLines(lines, anchorText, preferLine, 0.4);
 }
 
 function findMarkdownView(app: App, path: string): MarkdownView | null {
@@ -217,10 +168,4 @@ function findMarkdownView(app: App, path: string): MarkdownView | null {
 		}
 	});
 	return found;
-}
-
-function clamp(n: number, min: number, max: number): number {
-	if (n < min) return min;
-	if (n > max) return max;
-	return n;
 }

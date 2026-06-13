@@ -13,18 +13,29 @@ export function pickModel(s: InsightsSettings): LanguageModel {
 	switch (s.provider) {
 		case 'anthropic': {
 			if (baseURL) {
-				const proxyFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-					const h = new Headers(init?.headers);
-					h.delete('x-api-key');
-					h.set('Authorization', `Bearer ${apiKey}`);
-					return nodeFetch(input, { ...init, headers: h });
-				}) as unknown as typeof globalThis.fetch;
-				const provider = createAnthropic({
-					apiKey: apiKey || 'unused',
-					baseURL,
-					fetch: proxyFetch,
-				});
-				return provider(s.model);
+				// Only apply the Bearer-auth header swap for proxy hosts (LiteLLM etc.).
+				// When the custom baseURL points at the real Anthropic API, keep x-api-key intact.
+				let parsedHost: string;
+				try {
+					parsedHost = new URL(baseURL).hostname;
+				} catch {
+					parsedHost = '';
+				}
+				const isRealAnthropic = parsedHost === 'api.anthropic.com';
+				if (!isRealAnthropic) {
+					const proxyFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+						const h = new Headers(init?.headers);
+						h.delete('x-api-key');
+						h.set('Authorization', `Bearer ${apiKey}`);
+						return nodeFetch(input, { ...init, headers: h });
+					}) as unknown as typeof globalThis.fetch;
+					const provider = createAnthropic({
+						apiKey: apiKey || 'unused',
+						baseURL,
+						fetch: proxyFetch,
+					});
+					return provider(s.model);
+				}
 			}
 			const provider = createAnthropic({ apiKey, baseURL, fetch });
 			return provider(s.model);

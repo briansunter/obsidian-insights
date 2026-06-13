@@ -101,15 +101,6 @@ describe('InsightsStore', () => {
 		});
 	});
 
-	describe('resetThinking', () => {
-		it('clears all thinking steps', () => {
-			store.pushThinkingStep({ kind: 'text', text: 'a', at: 1 });
-			store.pushThinkingStep({ kind: 'text', text: 'b', at: 2 });
-			store.resetThinking();
-			expect(store.getState().thinking).toHaveLength(0);
-		});
-	});
-
 	describe('setSearchBackend', () => {
 		it('stores the backend', () => {
 			store.setSearchBackend('qmd');
@@ -201,33 +192,61 @@ describe('InsightsStore', () => {
 	describe('finishRun', () => {
 		it('sets status to idle', () => {
 			store.startRun('note.md', 'claude', 'full');
-			store.finishRun([], 'full');
+			store.finishRun('full');
 			expect(store.getState().status.kind).toBe('idle');
 		});
 
-		it('stores insights, filtering dismissed', () => {
+		it('filters dismissed insights from current state', () => {
+			store.replaceInsights([makeInsight('kept'), makeInsight('gone')], 'note.md', 'claude', 'full');
 			store.dismissInsight('gone');
-			store.finishRun([makeInsight('kept'), makeInsight('gone')], 'full');
+			store.finishRun('full');
 			expect(store.getState().insights).toHaveLength(1);
 			expect(store.getState().insights[0]!.id).toBe('kept');
 		});
 
+		it('preserves isNew flag from replaceInsights-merged state', () => {
+			// After replaceInsights, 'fresh' should be isNew=true
+			store.replaceInsights([makeInsight('fresh')], 'note.md', 'claude', 'full');
+			store.finishRun('full');
+			expect(store.getState().insights[0]!.isNew).toBe(true);
+		});
+
+		it('preserves isUpdated flag from replaceInsights-merged state', () => {
+			store.replaceInsights([makeInsight('x', { title: 'Old' })], 'note.md', 'claude', 'full');
+			store.replaceInsights([makeInsight('x', { title: 'New' })], 'note.md', 'claude', 'full');
+			// state.insights now has isUpdated=true; finishRun must preserve it
+			store.finishRun('full');
+			expect(store.getState().insights[0]!.isUpdated).toBe(true);
+		});
+
 		it('sets lastRunAt and lastLatencyMs', () => {
 			store.startRun('note.md', 'claude', 'full');
-			store.finishRun([], 'full');
+			store.finishRun('full');
 			expect(store.getState().lastRunAt).not.toBeNull();
 			expect(store.getState().lastLatencyMs).not.toBeNull();
 			expect(store.getState().lastLatencyMs).toBeGreaterThanOrEqual(0);
 		});
 
 		it('uses Date.now() as startedAt when status is not generating', () => {
-			store.finishRun([], 'full');
+			store.finishRun('full');
 			expect(store.getState().lastLatencyMs).toBeGreaterThanOrEqual(0);
 		});
 
 		it('sets lastMode', () => {
-			store.finishRun([], 'revise');
+			store.finishRun('revise');
 			expect(store.getState().lastMode).toBe('revise');
+		});
+	});
+
+	describe('refresh', () => {
+		it('triggers listeners without changing state content', () => {
+			const listener = vi.fn();
+			store.subscribe(listener);
+			const callsBefore = listener.mock.calls.length;
+			store.refresh();
+			expect(listener.mock.calls.length).toBe(callsBefore + 1);
+			// State content identical
+			expect(listener.mock.calls.at(-1)![0]).toEqual(store.getState());
 		});
 	});
 
@@ -253,7 +272,8 @@ describe('InsightsStore', () => {
 	describe('clearForNote', () => {
 		it('clears state when switching to a different note', () => {
 			store.startRun('note1.md', 'claude', 'full');
-			store.finishRun([makeInsight('x')], 'full');
+			store.replaceInsights([makeInsight('x')], 'note1.md', 'claude', 'full');
+			store.finishRun('full');
 			store.clearForNote('note2.md');
 			const state = store.getState();
 			expect(state.notePath).toBe('note2.md');
@@ -263,7 +283,8 @@ describe('InsightsStore', () => {
 
 		it('does nothing when called with the same note path', () => {
 			store.startRun('note1.md', 'claude', 'full');
-			store.finishRun([makeInsight('x')], 'full');
+			store.replaceInsights([makeInsight('x')], 'note1.md', 'claude', 'full');
+			store.finishRun('full');
 			store.clearForNote('note1.md'); // same path
 			expect(store.getState().insights).toHaveLength(1);
 		});
@@ -277,7 +298,8 @@ describe('InsightsStore', () => {
 
 	describe('dismissInsight', () => {
 		it('removes the insight from the list', () => {
-			store.finishRun([makeInsight('a'), makeInsight('b')], 'full');
+			store.replaceInsights([makeInsight('a'), makeInsight('b')], 'note.md', 'claude', 'full');
+			store.finishRun('full');
 			store.dismissInsight('a');
 			expect(store.getState().insights).toHaveLength(1);
 			expect(store.getState().insights[0]!.id).toBe('b');
@@ -297,10 +319,14 @@ describe('InsightsStore', () => {
 
 	describe('clearTransientFlags', () => {
 		it('sets isNew and isUpdated to false on all insights', () => {
-			store.finishRun(
+			store.replaceInsights(
 				[makeInsight('a', { isNew: true }), makeInsight('b', { isUpdated: true })],
+				'note.md',
+				'claude',
 				'full',
 			);
+			store.finishRun('full');
+			expect(store.getState().insights).toHaveLength(2);
 			store.clearTransientFlags();
 			for (const insight of store.getState().insights) {
 				expect(insight.isNew).toBe(false);

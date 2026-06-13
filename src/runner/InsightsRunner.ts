@@ -4,9 +4,32 @@ import { ALL_CATEGORIES } from '../types';
 import type { InsightsSettings } from '../settings';
 import { AgentClient } from '../agent/AgentClient';
 import { reanchor, type ReanchorResult } from './reanchor';
-import { diff, estimateTokens, formatHunksForPrompt } from '../util/textDiff';
+import { diff, estimateTokens, formatHunksForPrompt, type DiffHunk } from '../util/textDiff';
 import { driftScore } from '../util/levenshtein';
 import { InsightsStore } from './InsightsStore';
+
+/**
+ * Returns true when every hunk in `hunks` is covered by at least one range in `ranges`.
+ *
+ * A pure-deletion hunk has newTo = newFrom - 1, meaning it inserts nothing on the new side.
+ * Such a hunk is "at position" newFrom - 1 (the line before the deleted content).  We treat it
+ * as covered only when that position falls strictly inside a range (from <= pos <= to).
+ *
+ * A normal hunk (newFrom <= newTo) is covered when its entire span fits inside a range.
+ */
+export function hunksCoveredByRanges(
+	hunks: DiffHunk[],
+	ranges: Array<{ from: number; to: number }>,
+): boolean {
+	return hunks.every((h) => {
+		if (h.newTo < h.newFrom) {
+			// Pure-deletion hunk: position is the line preceding the deleted block.
+			const pos = h.newFrom - 1;
+			return ranges.some((r) => pos >= r.from && pos <= r.to);
+		}
+		return ranges.some((r) => h.newFrom >= r.from && h.newTo <= r.to);
+	});
+}
 
 export interface RunnerDeps {
 	app: App;
@@ -25,7 +48,6 @@ interface RunCtx {
 	startedAt: number;
 	notePath: string;
 	textAtStart: string;
-	snapshotAtStart: RunSnapshot | null;
 	signal: AbortSignal;
 	mode: RunMode;
 	committed: boolean;
@@ -105,7 +127,7 @@ export class InsightsRunner {
 				lastMode: 'reanchor-only',
 			});
 			store.replaceInsights(reanchored.insights, file.path, settings.model, 'reanchor-only');
-			store.finishRun(reanchored.insights, 'reanchor-only');
+			store.finishRun('reanchor-only');
 			return;
 		}
 
@@ -130,7 +152,6 @@ export class InsightsRunner {
 			startedAt: Date.now(),
 			notePath: file.path,
 			textAtStart: text,
-			snapshotAtStart: snapshot ? structuredClone(snapshot) : null,
 			signal: controller.signal,
 			mode: decision.mode,
 			committed: false,
@@ -155,9 +176,6 @@ export class InsightsRunner {
 
 		const callbacks = {
 			onSearchBackendChange: (backend: 'qmd' | 'lexical') => store.setSearchBackend(backend),
-			onPartialInsights: () => {
-				/* not used here; revise/full apply on commit */
-			},
 			onThinkingStep: (step: ThinkingStep) => store.pushThinkingStep(step),
 			onSubmitFull: (insights: Insight[]) => {
 				if (runCtx.mode !== 'full') return;
@@ -188,8 +206,7 @@ export class InsightsRunner {
 					}
 					return;
 				}
-				const finalInsights = this.snapshotByPath.get(runCtx.notePath)?.insights ?? [];
-				store.finishRun(finalInsights, runCtx.mode);
+				store.finishRun(runCtx.mode);
 			},
 		};
 
@@ -302,9 +319,7 @@ export class InsightsRunner {
 		const coveredRanges = reanchored.insights
 			.filter((i) => !i.stale && i.source.kind === 'current-note')
 			.map((i) => ({ from: i.source.from, to: (i.source as { from: number; to: number }).to }));
-		const allCovered = hunks.every((h) =>
-			coveredRanges.some((r) => h.newFrom >= r.from && h.newTo <= r.to),
-		);
+		const allCovered = hunksCoveredByRanges(hunks, coveredRanges);
 
 		if (allCovered && reanchored.staleIds.size === 0 && reanchored.driftedIds.size === 0) {
 			return { mode: 'reanchor-only', reason: 'all changes within existing anchors' };

@@ -1,10 +1,5 @@
 import { MarkdownView, TFile, type App } from 'obsidian';
-
-function clamp(n: number, min: number, max: number): number {
-	if (n < min) return min;
-	if (n > max) return max;
-	return n;
-}
+import { clamp } from '../util/anchors';
 
 function findMarkdownLeafForPath(app: App, path: string): MarkdownView | null {
 	let found: MarkdownView | null = null;

@@ -11,12 +11,7 @@ export default tseslint.config(
 				...globals.node,
 			},
 			parserOptions: {
-				projectService: {
-					allowDefaultProject: [
-						'eslint.config.js',
-						'manifest.json'
-					]
-				},
+				project: ['./tsconfig.eslint.json', './tsconfig.bun.json'],
 				tsconfigRootDir: import.meta.dirname,
 				extraFileExtensions: ['.json']
 			},
@@ -26,11 +21,14 @@ export default tseslint.config(
 	{
 		rules: {
 			"obsidianmd/ui/sentence-case": "off",
+			// TypeScript handles undefined name checking; no-undef creates false positives for TS namespaces
+			"no-undef": "off",
 		},
 	},
 	globalIgnores([
 		"node_modules",
 		"dist",
+		"coverage",
 		"esbuild.config.mjs",
 		"eslint.config.js",
 		"version-bump.mjs",

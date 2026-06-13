@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
 	buildUserPrompt,
 	buildRevisePrompt,
-	categoriesForGuidance,
 	type ReviseContext,
 } from '../../src/agent/prompts';
 import type { RunRequest, Insight } from '../../src/types';
@@ -90,6 +89,40 @@ describe('buildUserPrompt', () => {
 	it('wraps note in code block', () => {
 		const prompt = buildUserPrompt(makeRequest(), { maxInsights: 5 });
 		expect(prompt).toContain('```');
+	});
+
+	it('includes category targets when provided', () => {
+		const prompt = buildUserPrompt(
+			makeRequest({ enabledCategories: ['improvement', 'next-idea'] }),
+			{ maxInsights: 5, categoryTargets: { improvement: 2, 'next-idea': 1, connection: 0, 'counter-argument': 0, reference: 0, custom: 0 } },
+		);
+		expect(prompt).toContain('Category targets:');
+		expect(prompt).toContain('improvement: 2');
+		expect(prompt).toContain('next-idea: 1');
+		expect(prompt).toContain('total capped at 5');
+	});
+
+	it('omits category targets line when not provided', () => {
+		const prompt = buildUserPrompt(makeRequest(), { maxInsights: 5 });
+		expect(prompt).not.toContain('Category targets:');
+	});
+
+	it('omits category targets line when all targets are zero', () => {
+		const prompt = buildUserPrompt(
+			makeRequest({ enabledCategories: ['improvement'] }),
+			{ maxInsights: 5, categoryTargets: { improvement: 0, 'next-idea': 0, connection: 0, 'counter-argument': 0, reference: 0, custom: 0 } },
+		);
+		expect(prompt).not.toContain('Category targets:');
+	});
+
+	it('excludes disabled categories from targets even when they have non-zero targets', () => {
+		const prompt = buildUserPrompt(
+			makeRequest({ enabledCategories: ['improvement'] }),
+			{ maxInsights: 5, categoryTargets: { improvement: 2, 'next-idea': 3, connection: 0, 'counter-argument': 0, reference: 0, custom: 0 } },
+		);
+		// next-idea is not in enabledCategories, so it should not appear in the targets line
+		expect(prompt).toContain('improvement: 2');
+		expect(prompt).not.toContain('next-idea');
 	});
 });
 
@@ -199,20 +232,3 @@ describe('buildRevisePrompt', () => {
 	});
 });
 
-describe('categoriesForGuidance', () => {
-	it('returns the enabled categories when set', () => {
-		const req = makeRequest({ enabledCategories: ['connection', 'reference'] });
-		const result = categoriesForGuidance(req);
-		expect(result).toEqual(['connection', 'reference']);
-	});
-
-	it('returns default categories when enabledCategories is empty', () => {
-		const req = makeRequest({ enabledCategories: [] });
-		const result = categoriesForGuidance(req);
-		expect(result).toContain('improvement');
-		expect(result).toContain('next-idea');
-		expect(result).toContain('connection');
-		expect(result).toContain('counter-argument');
-		expect(result).toContain('reference');
-	});
-});

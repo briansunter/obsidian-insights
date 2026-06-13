@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import type { InsightsSettings } from '../settings';
 import type { Insight, ReviseOps, RunRequest, ThinkingStep } from '../types';
-import { InsightSchema } from './schema';
+import { InsightSchema, RevisedInsightsParams } from './schema';
 import { pickModel } from './provider';
 import {
 	SYSTEM_PROMPT_FULL,
@@ -29,7 +29,6 @@ export type SearchBackend = 'qmd' | 'lexical';
 
 export interface RunCallbacks {
 	onSearchBackendChange?: (backend: SearchBackend) => void;
-	onPartialInsights: (insights: Insight[]) => void;
 	onThinkingStep?: (step: ThinkingStep) => void;
 	onSubmitFull?: (insights: Insight[]) => void;
 	onReviseOps?: (ops: ReviseOps) => void;
@@ -149,7 +148,7 @@ export class AgentClient {
 
 			if (mode === 'full') {
 				systemPrompt = SYSTEM_PROMPT_FULL;
-				userPrompt = buildUserPrompt(request, { maxInsights });
+				userPrompt = buildUserPrompt(request, { maxInsights, categoryTargets: settings.categoryTargets });
 				promptDebug = { hunks: 0, existing: 0 };
 
 				const submitTool = tool({
@@ -307,9 +306,10 @@ export class AgentClient {
 	}
 }
 
-function cleanInsights(raw: unknown[]): Insight[] {
+export function cleanInsights(raw: unknown[]): Insight[] {
 	const out: Insight[] = [];
 	for (const item of raw) {
+		// 1. Try full parse as-is.
 		let parsed = InsightSchema.safeParse(item);
 		if (parsed.success) {
 			out.push(parsed.data as unknown as Insight);
@@ -321,17 +321,30 @@ function cleanInsights(raw: unknown[]): Insight[] {
 		}
 		const obj: Record<string, unknown> = { ...(item as Record<string, unknown>) };
 
-		delete obj.fix;
-		parsed = InsightSchema.safeParse(obj);
+		// 2. Try coercing source (fix stays).
+		const coercedSource = coerceSource(obj.source);
+		if (coercedSource) {
+			const withCoerce = { ...obj, source: coercedSource };
+			parsed = InsightSchema.safeParse(withCoerce);
+			if (parsed.success) {
+				out.push(parsed.data as unknown as Insight);
+				continue;
+			}
+		}
+
+		// 3. Drop fix and retry plain.
+		const withoutFix = { ...obj };
+		delete withoutFix.fix;
+		parsed = InsightSchema.safeParse(withoutFix);
 		if (parsed.success) {
 			out.push(parsed.data as unknown as Insight);
 			continue;
 		}
 
-		const coercedSource = coerceSource(obj.source);
+		// 4. Drop fix AND coerce source.
 		if (coercedSource) {
-			obj.source = coercedSource;
-			parsed = InsightSchema.safeParse(obj);
+			const withoutFixCoerced = { ...withoutFix, source: coercedSource };
+			parsed = InsightSchema.safeParse(withoutFixCoerced);
 			if (parsed.success) {
 				out.push(parsed.data as unknown as Insight);
 				continue;
@@ -358,15 +371,9 @@ function coerceSource(src: unknown): unknown {
 	return { kind: 'current-note', from, to };
 }
 
+const UpdateSchema = RevisedInsightsParams.shape.update.removeDefault().element;
+
 function cleanUpdates(raw: unknown[]): ReviseOps['update'] {
-	const UpdateSchema = z.object({
-		id: z.string(),
-		title: z.string().min(1).max(120).optional(),
-		body: z.string().min(1).max(1200).optional(),
-		source: InsightSchema.shape.source.optional(),
-		confidence: z.number().min(0).max(1).optional(),
-		fix: InsightSchema.shape.fix.nullable().optional(),
-	});
 	const out: ReviseOps['update'] = [];
 	for (const item of raw) {
 		const result = UpdateSchema.safeParse(item);

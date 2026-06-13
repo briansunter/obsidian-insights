@@ -1,0 +1,14 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"noEmit": true
+	},
+	"include": [
+		"src/**/*.ts",
+		"tests/__mocks__/**/*.ts",
+		"tests/browser/**/*.ts",
+		"tests/unit/**/*.ts",
+		"vitest.config.ts",
+		"eslint.config.mts"
+	]
+}

@@ -39,11 +39,6 @@ export class EditorWatcher {
 		this.debounced = debounce((_: 'edit') => this.deps.onTrigger('edit'), this.deps.getSettings().debounceMs);
 	}
 
-	triggerNow(): void {
-		this.debounced.cancel();
-		this.deps.onTrigger('manual');
-	}
-
 	private bindEditor(workspace: Workspace): void {
 		const ref = workspace.on('editor-change', (_editor, info) => {
 			const settings = this.deps.getSettings();

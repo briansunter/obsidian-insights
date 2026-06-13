@@ -6,6 +6,7 @@ import type { InsightsRunner } from '../runner/InsightsRunner';
 import type { InsightsSettings } from '../settings';
 import { renderInsightCard } from './InsightCard';
 import { renderThinkingPanel } from './ThinkingPanel';
+import { CATEGORY_LABELS } from './labels';
 import { debounce } from '../util/debounce';
 
 export const INSIGHTS_VIEW_TYPE = 'insights-view';
@@ -16,15 +17,6 @@ export interface InsightsViewDeps {
 	getSettings: () => InsightsSettings;
 	saveSettings: () => Promise<void>;
 }
-
-const CATEGORY_LABELS: Record<InsightCategory, string> = {
-	improvement: 'Improvement',
-	'next-idea': 'Next idea',
-	connection: 'Connection',
-	'counter-argument': 'Counter',
-	reference: 'Reference',
-	custom: 'Other',
-};
 
 export class InsightsView extends ItemView {
 	private deps: InsightsViewDeps;
@@ -44,6 +36,11 @@ export class InsightsView extends ItemView {
 	private regenBtn!: HTMLButtonElement;
 	private pauseBtn!: HTMLButtonElement;
 	private debouncedSaveGuidance: ReturnType<typeof debounce<[string]>>;
+
+	// Body render signature: tracks what was last rendered so we skip unnecessary rebuilds.
+	private lastBodySig = '';
+	// Timer for clearing isNew/isUpdated transient flags after a short delay.
+	private clearFlagsTimer: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(leaf: WorkspaceLeaf, deps: InsightsViewDeps) {
 		super(leaf);
@@ -84,9 +81,14 @@ export class InsightsView extends ItemView {
 	}
 
 	async onClose(): Promise<void> {
-		this.debouncedSaveGuidance.cancel();
+		// Flush so any pending guidance text is saved rather than discarded.
+		this.debouncedSaveGuidance.flush();
 		this.unsubscribe?.();
 		this.unsubscribe = null;
+		if (this.clearFlagsTimer !== null) {
+			clearTimeout(this.clearFlagsTimer);
+			this.clearFlagsTimer = null;
+		}
 	}
 
 	private renderHeader(root: HTMLElement): void {
@@ -140,6 +142,8 @@ export class InsightsView extends ItemView {
 				this.filter[category] = !this.filter[category];
 				chip.dataset.active = String(this.filter[category]);
 				const state = this.deps.store.getState();
+				// Force body rebuild by clearing the cached signature when the filter changes.
+				this.lastBodySig = '';
 				this.renderBody(state);
 			});
 		}
@@ -148,7 +152,7 @@ export class InsightsView extends ItemView {
 	private render(state: InsightsState): void {
 		this.renderStatus(state);
 		this.renderThinking(state);
-		this.renderBody(state);
+		this.renderBodyIfChanged(state);
 		this.renderFooter(state);
 	}
 
@@ -221,6 +225,50 @@ export class InsightsView extends ItemView {
 				this.renderThinking(this.deps.store.getState());
 			},
 		);
+	}
+
+	/**
+	 * Compute a cheap signature over the parts of state that determine what
+	 * the body renders. We skip rebuilding the DOM when the signature is
+	 * unchanged — avoiding thrash during streaming thinking steps.
+	 */
+	private bodySignature(state: InsightsState): string {
+		const statusKind = state.status.kind;
+		const insightSig = state.insights
+			.map((i) => `${i.id}:${i.title}:${i.body}:${i.stale ? 1 : 0}:${i.isNew ? 1 : 0}:${i.isUpdated ? 1 : 0}`)
+			.join('|');
+		const filterSig = ALL_CATEGORIES.map((c) => (this.filter[c] ? '1' : '0')).join('');
+		const settings = this.deps.getSettings();
+		const autoRunSig = settings.autoRun ? '1' : '0';
+		const maxInsightsSig = String(settings.maxInsights ?? '');
+		// Status kind drives which empty-state is shown (skeleton, error text, idle hint).
+		return `${statusKind}|${insightSig}|${filterSig}|${autoRunSig}|${maxInsightsSig}`;
+	}
+
+	private renderBodyIfChanged(state: InsightsState): void {
+		const sig = this.bodySignature(state);
+		if (sig === this.lastBodySig) return;
+		this.lastBodySig = sig;
+		this.renderBody(state);
+		this.scheduleTransientFlagClear(state);
+	}
+
+	/**
+	 * If any rendered insight has isNew or isUpdated set, schedule a one-shot
+	 * timer to clear those flags so highlight styling doesn't persist forever.
+	 * Resets any previously scheduled timer.
+	 */
+	private scheduleTransientFlagClear(state: InsightsState): void {
+		if (this.clearFlagsTimer !== null) {
+			clearTimeout(this.clearFlagsTimer);
+			this.clearFlagsTimer = null;
+		}
+		const hasTransient = state.insights.some((i) => i.isNew || i.isUpdated);
+		if (!hasTransient) return;
+		this.clearFlagsTimer = setTimeout(() => {
+			this.clearFlagsTimer = null;
+			this.deps.store.clearTransientFlags();
+		}, 2000);
 	}
 
 	private renderBody(state: InsightsState): void {
