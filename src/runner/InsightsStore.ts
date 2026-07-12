@@ -88,17 +88,32 @@ export class InsightsStore {
 				out.push({
 					...ins,
 					isNew: false,
-					isUpdated:
-						ins.isUpdated ||
-						before.title !== ins.title ||
-						before.body !== ins.body ||
-						JSON.stringify(before.source) !== JSON.stringify(ins.source),
+					isUpdated: ins.isUpdated || this.insightFieldsChanged(before, ins),
 				});
 			} else {
 				out.push({ ...ins, isNew: ins.isNew ?? true });
 			}
 		}
 		return out;
+	}
+
+	/**
+	 * True when any card-relevant field differs between two versions of the same
+	 * insight. Metadata-only fields (createdAt, lastTouchedAt) are deliberately
+	 * excluded so refreshed timestamps don't trigger false update highlights.
+	 */
+	private insightFieldsChanged(before: Insight, ins: Insight): boolean {
+		return (
+			before.title !== ins.title ||
+			before.body !== ins.body ||
+			JSON.stringify(before.source) !== JSON.stringify(ins.source) ||
+			before.category !== ins.category ||
+			before.confidence !== ins.confidence ||
+			JSON.stringify(before.fix) !== JSON.stringify(ins.fix) ||
+			before.currentAnchorText !== ins.currentAnchorText ||
+			before.anchorDriftScore !== ins.anchorDriftScore ||
+			before.stale !== ins.stale
+		);
 	}
 
 	finishRun(mode: RunMode): void {
@@ -136,6 +151,13 @@ export class InsightsStore {
 			status: { kind: 'idle' },
 			thinking: [],
 			dismissedIds: new Set<string>(),
+			// Metadata from the previous note must not leak into the new one —
+			// otherwise the sidebar footer and mode badge show stale values.
+			lastRunAt: null,
+			lastLatencyMs: null,
+			lastMode: null,
+			searchBackend: null,
+			model: null,
 		});
 	}
 

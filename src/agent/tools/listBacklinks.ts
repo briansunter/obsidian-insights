@@ -1,6 +1,7 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { TFile, type App } from 'obsidian';
+import { createAbortError, isAbortError } from '../../util/abort';
 import { stripSubpath } from './linkUtils';
 
 interface BacklinksApi {
@@ -13,7 +14,7 @@ interface LinkPos {
 	position?: { start: { line: number }; end: { line: number } };
 }
 
-export function listBacklinks(app: App) {
+export function listBacklinks(app: App, signal?: AbortSignal) {
 	return tool({
 		description:
 			'List notes that link to a given vault path, with the surrounding line of each linkage. Reveals what the user has connected to this note from elsewhere.',
@@ -21,6 +22,8 @@ export function listBacklinks(app: App) {
 			path: z.string().describe('vault-relative markdown path'),
 		}),
 		execute: async ({ path }) => {
+			// Pre-abort: a cancelled run must not scan backlinks at all.
+			if (signal?.aborted) throw createAbortError(signal);
 			const file = app.vault.getAbstractFileByPath(path);
 			if (!(file instanceof TFile)) {
 				return { ok: false, error: `Not a file: ${path}` };
@@ -63,6 +66,9 @@ export function listBacklinks(app: App) {
 			}> = [];
 
 			for (const [src, count] of sources) {
+				// Check before each per-source async read so a cancellation between
+				// sources stops the scan without reading the next linker file.
+				if (signal?.aborted) throw createAbortError(signal);
 				const linkerFile = app.vault.getAbstractFileByPath(src);
 				const contexts: Array<{ from: number; to: number; text: string }> = [];
 				if (linkerFile instanceof TFile) {
@@ -73,6 +79,9 @@ export function listBacklinks(app: App) {
 					].filter((lp) => pointsAtTarget(app, lp, src, path));
 					try {
 						const content = await app.vault.cachedRead(linkerFile);
+						// Re-check after the await: cachedRead yields, so the signal may
+						// have fired while we waited — stop before extracting context.
+						if (signal?.aborted) throw createAbortError(signal);
 						const lines = content.split('\n');
 						for (const lp of linkPositions.slice(0, 3)) {
 							const lineIdx = lp.position?.start.line ?? -1;
@@ -84,7 +93,10 @@ export function listBacklinks(app: App) {
 								});
 							}
 						}
-					} catch {
+					} catch (err) {
+						// Cancellation must propagate, not be swallowed as a benign read
+						// failure — a cancelled scan should not return partial context.
+						if (isAbortError(err)) throw err;
 						// ignore read failure for context
 					}
 				}

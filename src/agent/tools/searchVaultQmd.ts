@@ -1,7 +1,12 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import type { App, FileSystemAdapter } from 'obsidian';
-import { qmdQuery, QmdNotInstalledError } from '../../util/spawnQmd';
+import {
+	qmdQuery,
+	QmdNotInstalledError,
+	createAbortError,
+	isAbortError,
+} from '../../util/spawnQmd';
 import { scoreLexical, truncate } from './lexicalCore';
 
 export interface QmdToolDeps {
@@ -15,6 +20,8 @@ export interface QmdToolDeps {
 	bumpFailure: () => void;
 	resetFailures: () => void;
 	failureThreshold?: number;
+	/** Run-level cancellation signal (from AgentClient.run). Propagated to qmd. */
+	signal?: AbortSignal;
 }
 
 export function searchVaultQmd(deps: QmdToolDeps) {
@@ -27,6 +34,7 @@ export function searchVaultQmd(deps: QmdToolDeps) {
 			limit: z.number().int().positive().max(10).default(5),
 		}),
 		execute: async ({ query, limit }) => {
+			if (deps.signal?.aborted) throw createAbortError(deps.signal);
 			const vaultPath = resolveVaultPath(deps.app);
 			if (!vaultPath) {
 				return runLexical(deps, query, limit, 'no-vault-path');
@@ -38,6 +46,7 @@ export function searchVaultQmd(deps: QmdToolDeps) {
 					vaultPath,
 					binary: deps.binary,
 					timeoutMs: deps.timeoutMs,
+					signal: deps.signal,
 				});
 				deps.resetFailures();
 				return {
@@ -52,6 +61,10 @@ export function searchVaultQmd(deps: QmdToolDeps) {
 					})),
 				};
 			} catch (err) {
+				// Cancellation must propagate, not degrade to lexical fallback —
+				// a cancelled search should not silently do extra work.
+				if (isAbortError(err)) throw err;
+				if (deps.signal?.aborted) throw createAbortError(deps.signal);
 				if (err instanceof QmdNotInstalledError) {
 					deps.onUnavailable?.();
 					return runLexical(deps, query, limit, 'qmd-not-installed');

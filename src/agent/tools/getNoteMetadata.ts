@@ -1,8 +1,9 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { TFile, type App } from 'obsidian';
+import { createAbortError } from '../../util/abort';
 
-export function getNoteMetadata(app: App) {
+export function getNoteMetadata(app: App, signal?: AbortSignal) {
 	return tool({
 		description:
 			'Compact summary of a vault note: frontmatter, headings outline, tags, link counts, dates. Cheap orientation tool — use before deciding whether to read_note.',
@@ -10,12 +11,17 @@ export function getNoteMetadata(app: App) {
 			path: z.string(),
 		}),
 		execute: async ({ path }) => {
+			// Pre-abort: a cancelled run must not read the vault at all.
+			if (signal?.aborted) throw createAbortError(signal);
 			const file = app.vault.getAbstractFileByPath(path);
 			if (!(file instanceof TFile)) {
 				return { ok: false, error: `Not a file: ${path}` };
 			}
 			const cache = app.metadataCache.getFileCache(file);
 			const content = await app.vault.cachedRead(file);
+			// cachedRead yields, so the run may have been cancelled while we waited —
+			// stop before summarising and returning metadata.
+			if (signal?.aborted) throw createAbortError(signal);
 			const lineCount = content.split('\n').length;
 			const wordCount = content.trim().length === 0 ? 0 : content.trim().split(/\s+/).length;
 

@@ -1,6 +1,8 @@
 import { spawn } from 'child_process';
 import * as path from 'path';
 
+import { createAbortError, isAbortError } from './abort';
+
 export interface QmdHit {
 	path: string;
 	score: number;
@@ -38,38 +40,152 @@ function homeBinDirs(): string[] {
 
 let discoveredShellPath: string | null = null;
 let discoveryAttempted = false;
+let discoveryPromise: Promise<string | null> | null = null;
+let discoveryController: AbortController | null = null;
+let discoveryWaiters = 0;
 
-async function discoverShellPath(): Promise<string | null> {
-	if (discoveryAttempted) return discoveredShellPath;
+async function discoverShellPath(signal?: AbortSignal): Promise<string | null> {
+	if (signal?.aborted) throw createAbortError(signal);
+	if (!discoveryAttempted) startShellPathDiscovery();
+
+	// Share an in-flight discovery promise. Returning the cached value while the
+	// first query is still discovering PATH let concurrent callers spawn qmd with
+	// an incomplete environment and fail to find binaries available only from the
+	// user's login shell.
+	const shared = discoveryPromise;
+	if (!shared) return discoveredShellPath;
+	discoveryWaiters++;
+	try {
+		return await waitForDiscovery(shared, signal);
+	} finally {
+		discoveryWaiters--;
+		if (discoveryWaiters === 0 && discoveryPromise === shared) {
+			// No caller still needs this discovery. Abort the shell and reset the
+			// cache immediately so a later query can retry without waiting for a
+			// platform-specific kill/close event.
+			discoveryAttempted = false;
+			discoveredShellPath = null;
+			discoveryPromise = null;
+			const controller = discoveryController;
+			discoveryController = null;
+			controller?.abort();
+		}
+	}
+}
+
+function startShellPathDiscovery(): void {
 	discoveryAttempted = true;
 	const shell = process.env.SHELL || '/bin/zsh';
-	return new Promise<string | null>((resolve) => {
+	const controller = new AbortController();
+	discoveryController = controller;
+	let shared: Promise<string | null>;
+	shared = spawnShellPath(shell, controller.signal)
+		.then((value) => {
+			if (discoveryPromise === shared) {
+				discoveredShellPath = value;
+				discoveryPromise = null;
+				discoveryController = null;
+			}
+			return value;
+		})
+		.catch((err) => {
+			if (discoveryPromise === shared) {
+				discoveryPromise = null;
+				discoveryController = null;
+				if (isAbortError(err)) {
+					discoveryAttempted = false;
+					discoveredShellPath = null;
+				}
+			}
+			throw err;
+		});
+	discoveryPromise = shared;
+}
+
+function spawnShellPath(shell: string, signal: AbortSignal): Promise<string | null> {
+	return new Promise<string | null>((resolve, reject) => {
+		if (signal.aborted) {
+			reject(createAbortError(signal));
+			return;
+		}
+		let proc: ReturnType<typeof spawn>;
+		let out = '';
+		let settled = false;
+
+		const cleanup = (): void => signal.removeEventListener('abort', onAbort);
+		const resolveOnce = (value: string | null): void => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resolve(value);
+		};
+		const rejectOnce = (err: Error): void => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(err);
+		};
+		const onAbort = (): void => {
+			if (settled) return;
+			try { proc.kill(); } catch { /* noop */ }
+			rejectOnce(createAbortError(signal));
+		};
+
 		try {
-			const proc = spawn(shell, ['-lic', 'printf "%s" "$PATH"'], {
+			proc = spawn(shell, ['-lic', 'printf "%s" "$PATH"'], {
 				timeout: 3000,
 				windowsHide: true,
 			});
-			let out = '';
-			proc.stdout.on('data', (d: { toString(): string }) => {
+			signal.addEventListener('abort', onAbort);
+			if (signal.aborted) {
+				onAbort();
+				return;
+			}
+
+			proc.stdout?.on('data', (d: { toString(): string }) => {
 				out += d.toString();
 			});
 			proc.on('error', () => {
-				resolve(null);
+				resolveOnce(null);
 			});
 			proc.on('close', () => {
 				const trimmed = out.trim();
-				discoveredShellPath = trimmed.length > 0 ? trimmed : null;
-				resolve(discoveredShellPath);
+				resolveOnce(trimmed.length > 0 ? trimmed : null);
 			});
 		} catch {
-			resolve(null);
+			resolveOnce(null);
 		}
 	});
 }
 
-async function buildSpawnEnv(): Promise<Record<string, string | undefined>> {
+function waitForDiscovery(
+	promise: Promise<string | null>,
+	signal?: AbortSignal,
+): Promise<string | null> {
+	if (!signal) return promise;
+	if (signal.aborted) return Promise.reject(createAbortError(signal));
+	return new Promise<string | null>((resolve, reject) => {
+		let settled = false;
+		const cleanup = (): void => signal.removeEventListener('abort', onAbort);
+		const finish = (fn: () => void): void => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			fn();
+		};
+		const onAbort = (): void => finish(() => reject(createAbortError(signal)));
+		signal.addEventListener('abort', onAbort);
+		promise.then(
+			(value) => finish(() => resolve(value)),
+			(err) => finish(() => reject(err instanceof Error ? err : new Error(String(err)))),
+		);
+		if (signal.aborted) onAbort();
+	});
+}
+
+async function buildSpawnEnv(signal?: AbortSignal): Promise<Record<string, string | undefined>> {
 	const env: Record<string, string | undefined> = { ...process.env };
-	const fromShell = await discoverShellPath();
+	const fromShell = await discoverShellPath(signal);
 	const existingPath = env.PATH ?? '';
 	const parts = new Set<string>();
 	if (fromShell) for (const p of fromShell.split(':').filter(Boolean)) parts.add(p);
@@ -93,18 +209,32 @@ export class QmdRunError extends Error {
 	}
 }
 
+// AbortError helpers live in the neutral ./abort module (also used by the
+// lexical scorer). Re-exported here so existing import sites are unchanged.
+export { createAbortError, isAbortError };
+
 export interface QmdQueryArgs {
 	query: string;
 	limit: number;
 	vaultPath: string;
 	binary?: string;
 	timeoutMs?: number;
+	signal?: AbortSignal;
 }
 
 export async function qmdQuery(args: QmdQueryArgs): Promise<QmdHit[]> {
 	const binary = args.binary && args.binary.trim().length > 0 ? args.binary : 'qmd';
 	const timeoutMs = args.timeoutMs ?? 5000;
-	const env = await buildSpawnEnv();
+	const signal = args.signal;
+
+	// Pre-abort: reject promptly and never spawn qmd (nor the PATH-discovery shell).
+	if (signal?.aborted) throw createAbortError(signal);
+
+	const env = await buildSpawnEnv(signal);
+
+	// The await above may take time (first-run PATH discovery); re-check so we
+	// still never spawn qmd when the signal fired while we waited.
+	if (signal?.aborted) throw createAbortError(signal);
 
 	return new Promise<QmdHit[]>((resolve, reject) => {
 		const proc = spawn(binary, ['query', '--json', '--limit', String(args.limit), args.query], {
@@ -116,13 +246,34 @@ export async function qmdQuery(args: QmdQueryArgs): Promise<QmdHit[]> {
 		let stdout = '';
 		let stderr = '';
 		let settled = false;
+		let timer: ReturnType<typeof setTimeout>;
 
-		const timer = setTimeout(() => {
+		// Tear down every live resource once we settle: clear the timeout and
+		// detach the abort listener so it can never fire on a settled promise.
+		function settle(): void {
+			clearTimeout(timer);
+			if (signal) signal.removeEventListener('abort', onAbort);
+		}
+
+		// Abort mid-process: kill the child, clear the timeout, drop the
+		// listener, and reject with a standard AbortError.
+		function onAbort(): void {
 			if (settled) return;
 			settled = true;
+			settle();
+			try { proc.kill(); } catch { /* noop */ }
+			reject(createAbortError(signal!));
+		}
+
+		timer = setTimeout(() => {
+			if (settled) return;
+			settled = true;
+			settle();
 			try { proc.kill(); } catch { /* noop */ }
 			reject(new QmdRunError(`qmd timed out after ${timeoutMs}ms`, null));
 		}, timeoutMs);
+
+		if (signal) signal.addEventListener('abort', onAbort);
 
 		proc.stdout.on('data', (d: { toString(): string }) => { stdout += d.toString(); });
 		proc.stderr.on('data', (d: { toString(): string }) => { stderr += d.toString(); });
@@ -130,7 +281,7 @@ export async function qmdQuery(args: QmdQueryArgs): Promise<QmdHit[]> {
 		proc.on('error', (err: Error & { code?: string }) => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timer);
+			settle();
 			if (err.code === 'ENOENT') reject(new QmdNotInstalledError());
 			else reject(err);
 		});
@@ -138,7 +289,7 @@ export async function qmdQuery(args: QmdQueryArgs): Promise<QmdHit[]> {
 		proc.on('close', (code) => {
 			if (settled) return;
 			settled = true;
-			clearTimeout(timer);
+			settle();
 			if (code !== 0) {
 				reject(new QmdRunError(stderr.trim() || `qmd exited ${code}`, code));
 				return;

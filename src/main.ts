@@ -1,7 +1,7 @@
 import { Notice, Plugin, type FileSystemAdapter, type WorkspaceLeaf } from 'obsidian';
 import {
-	DEFAULT_SETTINGS,
 	InsightsSettingTab,
+	normalizeSettings,
 	type InsightsSettings,
 } from './settings';
 import { InsightsStore } from './runner/InsightsStore';
@@ -12,12 +12,26 @@ import { qmdQuery, QmdNotInstalledError } from './util/spawnQmd';
 
 export default class InsightsPlugin extends Plugin {
 	settings!: InsightsSettings;
+	// Pristine deep copy of the last successfully loaded or saved settings — the
+	// rollback point saveSettings restores when saveData rejects. The nested
+	// category maps are copied (not aliased), so in-memory edits to this.settings
+	// can never leak into it. Written only by loadSettings and a successful save.
+	private lastPersistedSettings!: InsightsSettings;
 	store!: InsightsStore;
 	runner!: InsightsRunner;
 	watcher!: EditorWatcher;
+	// Lifecycle guard: true only between the start of onload() and the first
+	// teardown step. onLayoutReady returns no unregister handle, so without this
+	// a callback firing after teardown would start() a stopped watcher and re-bind
+	// workspace listeners nothing ever removes. Every teardown path flips it off.
+	private active = false;
 
 	async onload(): Promise<void> {
+		this.active = true;
 		await this.loadSettings();
+		// The plugin may have unloaded while we awaited loadSettings; if it did,
+		// stop here rather than building half a plugin over a torn-down one.
+		if (!this.active) return;
 
 		this.store = new InsightsStore();
 		this.runner = new InsightsRunner({
@@ -97,35 +111,67 @@ export default class InsightsPlugin extends Plugin {
 		this.addSettingTab(new InsightsSettingTab(this.app, this));
 
 		this.app.workspace.onLayoutReady(() => {
+			if (!this.active) return;
 			this.watcher.start();
 		});
 
-		this.register(() => this.watcher.stop());
-		this.register(() => this.runner.abort());
+		this.register(() => {
+			this.active = false;
+			this.watcher.stop();
+		});
+		this.register(() => {
+			this.active = false;
+			this.runner.abort();
+		});
 	}
 
 	onunload(): void {
-		// View detach handled by Obsidian when plugin is disabled
+		// Flip the guard off before Obsidian finishes teardown so a racing
+		// onLayoutReady callback cannot start() the watcher after cleanup. The
+		// registered callbacks above re-assert this before stop()/abort(). View
+		// detach is handled by Obsidian when the plugin is disabled.
+		this.active = false;
 	}
 
 	async loadSettings(): Promise<void> {
-		const raw = (await this.loadData()) as Partial<InsightsSettings> | null;
-		this.settings = {
-			...DEFAULT_SETTINGS,
-			...(raw ?? {}),
-			enabledCategories: {
-				...DEFAULT_SETTINGS.enabledCategories,
-				...(raw?.enabledCategories ?? {}),
-			},
-			categoryTargets: {
-				...DEFAULT_SETTINGS.categoryTargets,
-				...(raw?.categoryTargets ?? {}),
-			},
-		};
+		this.settings = normalizeSettings(await this.loadData());
+		// Seed the rollback snapshot from the freshly normalized load so a later
+		// failed save has a known-good state to restore from.
+		this.lastPersistedSettings = this.snapshotSettings(this.settings);
 	}
 
 	async saveSettings(): Promise<void> {
-		await this.saveData(this.settings);
+		try {
+			await this.saveData(this.settings);
+		} catch (err) {
+			// saveData rejected, so nothing reached disk. Roll the in-memory
+			// settings back to the last successfully persisted state and refresh
+			// once so an open sidebar observes the revert — then rethrow so
+			// callers (settings tab, togglePause) see the failure. The failed
+			// candidate must not survive in this.settings.
+			this.settings = this.snapshotSettings(this.lastPersistedSettings);
+			this.store?.refresh();
+			throw err;
+		}
+		// Success: the candidate just persisted becomes the new rollback point,
+		// and one refresh makes the saved provider/model/auto-run/max-insights/
+		// footer visible in an open sidebar without waiting for the next run.
+		this.lastPersistedSettings = this.snapshotSettings(this.settings);
+		this.store?.refresh();
+	}
+
+	/**
+	 * Deep copy of settings with fresh enabledCategories/categoryTargets maps.
+	 * Keeps lastPersistedSettings independent of this.settings: a plain spread
+	 * would alias those nested category records, letting in-memory edits mutate
+	 * the rollback point.
+	 */
+	private snapshotSettings(settings: InsightsSettings): InsightsSettings {
+		return {
+			...settings,
+			enabledCategories: { ...settings.enabledCategories },
+			categoryTargets: { ...settings.categoryTargets },
+		};
 	}
 
 	rebuildDebounce(): void {
@@ -139,7 +185,6 @@ export default class InsightsPlugin extends Plugin {
 	private async togglePause(): Promise<void> {
 		this.settings.paused = !this.settings.paused;
 		await this.saveSettings();
-		this.store.refresh();
 		new Notice(`Insights: ${this.settings.paused ? 'paused' : 'resumed'}.`);
 	}
 

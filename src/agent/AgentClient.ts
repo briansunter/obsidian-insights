@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import type { InsightsSettings } from '../settings';
 import type { Insight, ReviseOps, RunRequest, ThinkingStep } from '../types';
-import { InsightSchema, RevisedInsightsParams } from './schema';
+import { cleanInsights, cleanUpdates, extractObservedPaths } from './resultValidation';
 import { pickModel } from './provider';
 import {
 	SYSTEM_PROMPT_FULL,
@@ -24,6 +24,11 @@ import {
 	listRecentNotes,
 } from './tools';
 import type { DiffHunk } from '../util/textDiff';
+
+// Re-exported for backward compatibility: cleanInsights, cleanUpdates, and
+// extractObservedPaths now live in ./resultValidation. Existing callers and
+// tests import them from here, so preserve the named exports.
+export { cleanInsights, cleanUpdates, extractObservedPaths };
 
 export type SearchBackend = 'qmd' | 'lexical';
 
@@ -69,6 +74,16 @@ export class AgentClient {
 		const start = Date.now();
 		let submittedSomething = false;
 		let submittedCount = 0;
+		// The protocol calls the final submission tool (submit_insights or
+		// revise_insights) exactly once. Accept only the first call; a later
+		// duplicate must not overwrite the committed result, so it skips the
+		// callbacks and returns an unsuccessful, provenance-free response.
+		let finalSubmitted = false;
+		// ADR-0004: a vault-note citation is valid only when its path was returned
+		// by a successful vault-tool result in this same run. Vault tools populate
+		// this set via wrapTool (from tool RESULTS — never arguments); the
+		// submit/revise tools read it to drop invented paths before any callback.
+		const observedVaultPaths = new Set<string>();
 
 		try {
 			const model = pickModel(settings);
@@ -83,6 +98,7 @@ export class AgentClient {
 						timeoutMs: 5000,
 						maxFiles: settings.maxSearchFiles,
 						maxFileSizeKb: settings.maxFileSizeKb,
+						signal,
 						getFailures: () => this.qmdFailures,
 						bumpFailure: () => {
 							this.qmdFailures++;
@@ -99,6 +115,7 @@ export class AgentClient {
 						app,
 						maxFiles: settings.maxSearchFiles,
 						maxFileSizeKb: settings.maxFileSizeKb,
+						signal,
 					});
 
 			type AnyTool = { execute?: (args: unknown, ctx: unknown) => Promise<unknown> };
@@ -117,6 +134,12 @@ export class AgentClient {
 						});
 						const result = await original(args, ctx);
 						const ok = !!(result && typeof result === 'object' && 'ok' in (result as Record<string, unknown>) && (result as { ok: unknown }).ok);
+						// Record grounded paths from successful vault-tool results only.
+						// The submit/revise tools are excluded so their summaries never
+						// count as provenance (ADR-0004).
+						if (ok && !SUBMIT_TOOL_NAMES.has(name)) {
+							for (const p of extractObservedPaths(result)) observedVaultPaths.add(p);
+						}
 						callbacks.onThinkingStep?.({
 							kind: 'tool-result',
 							tool: name,
@@ -132,12 +155,12 @@ export class AgentClient {
 
 			const tools: Record<string, unknown> = {
 				search_vault: wrapTool('search_vault', searchTool),
-				read_note: wrapTool('read_note', readNote(app)),
-				list_backlinks: wrapTool('list_backlinks', listBacklinks(app)),
-				list_outgoing_links: wrapTool('list_outgoing_links', listOutgoingLinks(app)),
-				get_note_metadata: wrapTool('get_note_metadata', getNoteMetadata(app)),
-				find_notes_by_tag: wrapTool('find_notes_by_tag', findNotesByTag(app)),
-				list_recent_notes: wrapTool('list_recent_notes', listRecentNotes(app)),
+				read_note: wrapTool('read_note', readNote(app, signal)),
+				list_backlinks: wrapTool('list_backlinks', listBacklinks(app, signal)),
+				list_outgoing_links: wrapTool('list_outgoing_links', listOutgoingLinks(app, signal)),
+				get_note_metadata: wrapTool('get_note_metadata', getNoteMetadata(app, signal)),
+				find_notes_by_tag: wrapTool('find_notes_by_tag', findNotesByTag(app, signal)),
+				list_recent_notes: wrapTool('list_recent_notes', listRecentNotes(app, signal)),
 			};
 
 			const maxInsights = Math.max(1, Math.min(settings.maxInsights, 12));
@@ -158,8 +181,16 @@ export class AgentClient {
 						insights: z.array(z.unknown()).optional().default([]),
 					}),
 					execute: async ({ insights }) => {
+						if (finalSubmitted) {
+							return {
+								ok: false,
+								error:
+									'submit_insights was already called; the first submission is final and later calls are ignored.',
+							};
+						}
+						finalSubmitted = true;
 						submittedSomething = true;
-						const cleaned = cleanInsights(insights ?? []);
+						const cleaned = cleanInsights(insights ?? [], observedVaultPaths);
 						submittedCount = cleaned.length;
 						callbacks.onSubmitFull?.(cleaned);
 						return {
@@ -193,11 +224,19 @@ export class AgentClient {
 						add: z.array(z.unknown()).optional().default([]),
 					}),
 					execute: async (params) => {
+						if (finalSubmitted) {
+							return {
+								ok: false,
+								error:
+									'revise_insights was already called; the first submission is final and later calls are ignored.',
+							};
+						}
+						finalSubmitted = true;
 						submittedSomething = true;
 						const drop = (params.drop ?? [])
 							.filter((d): d is string => typeof d === 'string');
-						const update = cleanUpdates(params.update ?? []);
-						const add = cleanInsights(params.add ?? []);
+						const update = cleanUpdates(params.update ?? [], observedVaultPaths);
+						const add = cleanInsights(params.add ?? [], observedVaultPaths);
 						submittedCount = drop.length + update.length + add.length;
 						callbacks.onReviseOps?.({ drop, update, add });
 						return {
@@ -306,86 +345,6 @@ export class AgentClient {
 	}
 }
 
-export function cleanInsights(raw: unknown[]): Insight[] {
-	const out: Insight[] = [];
-	for (const item of raw) {
-		// 1. Try full parse as-is.
-		let parsed = InsightSchema.safeParse(item);
-		if (parsed.success) {
-			out.push(parsed.data as unknown as Insight);
-			continue;
-		}
-		if (!(item && typeof item === 'object')) {
-			console.warn('[insights] dropped non-object insight');
-			continue;
-		}
-		const obj: Record<string, unknown> = { ...(item as Record<string, unknown>) };
-
-		// 2. Try coercing source (fix stays).
-		const coercedSource = coerceSource(obj.source);
-		if (coercedSource) {
-			const withCoerce = { ...obj, source: coercedSource };
-			parsed = InsightSchema.safeParse(withCoerce);
-			if (parsed.success) {
-				out.push(parsed.data as unknown as Insight);
-				continue;
-			}
-		}
-
-		// 3. Drop fix and retry plain.
-		const withoutFix = { ...obj };
-		delete withoutFix.fix;
-		parsed = InsightSchema.safeParse(withoutFix);
-		if (parsed.success) {
-			out.push(parsed.data as unknown as Insight);
-			continue;
-		}
-
-		// 4. Drop fix AND coerce source.
-		if (coercedSource) {
-			const withoutFixCoerced = { ...withoutFix, source: coercedSource };
-			parsed = InsightSchema.safeParse(withoutFixCoerced);
-			if (parsed.success) {
-				out.push(parsed.data as unknown as Insight);
-				continue;
-			}
-		}
-
-		console.warn('[insights] dropped malformed insight:', parsed.error.issues, item);
-	}
-	return out;
-}
-
-function coerceSource(src: unknown): unknown {
-	if (!src || typeof src !== 'object') return null;
-	const o = src as Record<string, unknown>;
-	const fromRaw = o.from ?? o.start ?? o.line ?? o.lineFrom;
-	const toRaw = o.to ?? o.end ?? o.lineTo ?? fromRaw;
-	const from = typeof fromRaw === 'number' ? Math.max(1, Math.floor(fromRaw)) : null;
-	const to = typeof toRaw === 'number' ? Math.max(from ?? 1, Math.floor(toRaw)) : from;
-	if (from === null || to === null) return null;
-	const path = typeof o.path === 'string' ? o.path : null;
-	if (path && path.length > 0) {
-		return { kind: 'vault-note', path, from, to };
-	}
-	return { kind: 'current-note', from, to };
-}
-
-const UpdateSchema = RevisedInsightsParams.shape.update.removeDefault().element;
-
-function cleanUpdates(raw: unknown[]): ReviseOps['update'] {
-	const out: ReviseOps['update'] = [];
-	for (const item of raw) {
-		const result = UpdateSchema.safeParse(item);
-		if (result.success) {
-			out.push(result.data as ReviseOps['update'][number]);
-		} else {
-			console.warn('[insights] dropped malformed update op:', result.error.issues);
-		}
-	}
-	return out;
-}
-
 function summarizeResult(result: unknown): string {
 	if (!result || typeof result !== 'object') return String(result);
 	const r = result as Record<string, unknown>;
@@ -404,3 +363,11 @@ function summarizeResult(result: unknown): string {
 	}
 	return 'ok';
 }
+
+/**
+ * Tool names whose results must NOT establish citation provenance. The submit and
+ * revise tools are the run's final output, not vault research — their result
+ * objects (accepted/rejected/dropped/updated/added) carry no grounded paths, and
+ * ADR-0004 forbids treating them as a source of citations.
+ */
+const SUBMIT_TOOL_NAMES = new Set(['submit_insights', 'revise_insights']);

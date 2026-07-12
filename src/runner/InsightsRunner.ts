@@ -1,35 +1,40 @@
-import { MarkdownView, TFile, type App } from 'obsidian';
+import { MarkdownView, type App } from 'obsidian';
 import type { Insight, ReviseOps, RunMode, RunRequest, ThinkingStep } from '../types';
 import { ALL_CATEGORIES } from '../types';
 import type { InsightsSettings } from '../settings';
 import { AgentClient } from '../agent/AgentClient';
+import { preferredMarkdownView } from '../ui/markdownView';
 import { reanchor, type ReanchorResult } from './reanchor';
-import { diff, estimateTokens, formatHunksForPrompt, type DiffHunk } from '../util/textDiff';
-import { driftScore } from '../util/levenshtein';
+import { diff } from '../util/textDiff';
 import { InsightsStore } from './InsightsStore';
+import {
+	hunksCoveredByRanges,
+	isRunForActiveNote,
+	isFullRunOnCooldown,
+	isValidCurrentNoteRange,
+	isValidCurrentNoteFixRange,
+} from './runnerPredicates';
+import { decideRunMode } from './runnerMode';
+import {
+	pruneExpiredFullRuns,
+	RunnerCommitter,
+} from './runnerCommit';
+import type { RunCtx, RunSnapshot } from './runnerTypes';
+import {
+	attachAnchors,
+	editorTextForPath,
+	resolveActiveNotePath,
+} from './runnerViewState';
 
-/**
- * Returns true when every hunk in `hunks` is covered by at least one range in `ranges`.
- *
- * A pure-deletion hunk has newTo = newFrom - 1, meaning it inserts nothing on the new side.
- * Such a hunk is "at position" newFrom - 1 (the line before the deleted content).  We treat it
- * as covered only when that position falls strictly inside a range (from <= pos <= to).
- *
- * A normal hunk (newFrom <= newTo) is covered when its entire span fits inside a range.
- */
-export function hunksCoveredByRanges(
-	hunks: DiffHunk[],
-	ranges: Array<{ from: number; to: number }>,
-): boolean {
-	return hunks.every((h) => {
-		if (h.newTo < h.newFrom) {
-			// Pure-deletion hunk: position is the line preceding the deleted block.
-			const pos = h.newFrom - 1;
-			return ranges.some((r) => pos >= r.from && pos <= r.to);
-		}
-		return ranges.some((r) => h.newFrom >= r.from && h.newTo <= r.to);
-	});
-}
+// Re-export the runner predicates so existing callers and tests that import
+// them from InsightsRunner keep working. The helpers live in runnerPredicates.
+export {
+	hunksCoveredByRanges,
+	isRunForActiveNote,
+	isFullRunOnCooldown,
+	isValidCurrentNoteRange,
+	isValidCurrentNoteFixRange,
+};
 
 export interface RunnerDeps {
 	app: App;
@@ -37,32 +42,27 @@ export interface RunnerDeps {
 	getSettings: () => InsightsSettings;
 }
 
-interface RunSnapshot {
-	text: string;
-	insights: Insight[];
-	lastRunAt: number;
-	lastMode: RunMode;
-}
-
-interface RunCtx {
-	startedAt: number;
-	notePath: string;
-	textAtStart: string;
-	signal: AbortSignal;
-	mode: RunMode;
-	committed: boolean;
-	skippedReason: string | null;
-}
-
 export class InsightsRunner {
 	private deps: RunnerDeps;
 	private agent = new AgentClient();
 	private currentController: AbortController | null = null;
 	private snapshotByPath = new Map<string, RunSnapshot>();
-	private lastFullAt = 0;
+	// Per-note cooldown: a full run on note A records A's timestamp only and must
+	// never block a first full run for note B. Pruned of expired entries on read
+	// and write so the map cannot grow unboundedly across a session.
+	private lastFullAtByPath = new Map<string, number>();
+	private committer: RunnerCommitter;
 
 	constructor(deps: RunnerDeps) {
 		this.deps = deps;
+		this.committer = new RunnerCommitter({
+			app: deps.app,
+			store: deps.store,
+			snapshotByPath: this.snapshotByPath,
+			lastFullAtByPath: this.lastFullAtByPath,
+			ensureRunTextStillCurrent: (runCtx) => this.ensureRunTextStillCurrent(runCtx),
+			ensureRunNoteStillActive: (runCtx) => this.ensureRunNoteStillActive(runCtx),
+		});
 	}
 
 	async run(opts: { force?: boolean; reason?: string } = {}): Promise<void> {
@@ -131,10 +131,15 @@ export class InsightsRunner {
 			return;
 		}
 
-		if (decision.mode === 'full' && this.lastFullAt > 0 && !force) {
-			const elapsed = Date.now() - this.lastFullAt;
-			if (elapsed < settings.cooldownAfterFullMs) {
-				console.debug('[insights] cooldown active, skipping auto-run', { elapsed });
+		if (decision.mode === 'full' && !force) {
+			const now = Date.now();
+			this.pruneStaleFullAt(now, settings.cooldownAfterFullMs);
+			const lastFullAt = this.lastFullAtByPath.get(file.path) ?? 0;
+			if (isFullRunOnCooldown(lastFullAt, now, settings.cooldownAfterFullMs)) {
+				console.debug('[insights] cooldown active, skipping auto-run', {
+					notePath: file.path,
+					elapsed: now - lastFullAt,
+				});
 				return;
 			}
 		}
@@ -210,33 +215,42 @@ export class InsightsRunner {
 			},
 		};
 
-		if (decision.mode === 'full') {
-			await this.agent.run({
-				mode: 'full',
-				app,
-				settings,
-				request,
-				signal: controller.signal,
-				callbacks,
-			});
-		} else if (decision.mode === 'revise' && reanchored) {
-			const hunks = diff(snapshot?.text ?? '', text);
-			await this.agent.run({
-				mode: 'revise',
-				app,
-				settings,
-				request,
-				existing: reanchored.insights,
-				hunks,
-				staleIds: reanchored.staleIds,
-				driftedIds: reanchored.driftedIds,
-				signal: controller.signal,
-				callbacks,
-			});
-		}
-
-		if (this.currentController === controller) {
-			this.currentController = null;
+		// The controller is cleared in a finally so an unexpected agent rejection
+		// cannot leave a stale currentController pinned on the runner (the next run
+		// would then abort() a dead controller). Error propagation is unchanged:
+		// finally adds no catch, so a rejection still surfaces from run(). The
+		// guard clears only when this.currentController is still this run's
+		// controller, so a newer run that superseded it during the await is never
+		// cleared — exactly the same condition as the prior happy-path clear.
+		try {
+			if (decision.mode === 'full') {
+				await this.agent.run({
+					mode: 'full',
+					app,
+					settings,
+					request,
+					signal: controller.signal,
+					callbacks,
+				});
+			} else if (decision.mode === 'revise' && reanchored) {
+				const hunks = diff(snapshot?.text ?? '', text);
+				await this.agent.run({
+					mode: 'revise',
+					app,
+					settings,
+					request,
+					existing: reanchored.insights,
+					hunks,
+					staleIds: reanchored.staleIds,
+					driftedIds: reanchored.driftedIds,
+					signal: controller.signal,
+					callbacks,
+				});
+			}
+		} finally {
+			if (this.currentController === controller) {
+				this.currentController = null;
+			}
 		}
 	}
 
@@ -245,20 +259,35 @@ export class InsightsRunner {
 		this.currentController = null;
 	}
 
+	/**
+	 * Drops per-note full-run timestamps whose cooldown has already elapsed, so
+	 * the map cannot grow unboundedly as the user moves between notes. Expired
+	 * entries never block a run anyway (they are past their cooldown), so this is
+	 * a memory bound only — it never changes a cooldown decision.
+	 */
+	private pruneStaleFullAt(now: number, cooldownMs: number): void {
+		pruneExpiredFullRuns(this.lastFullAtByPath, now, cooldownMs);
+	}
+
+	/**
+	 * The MarkdownView a run targets — the focused view, else the root-split
+	 * most-recent leaf, else a Markdown leaf matching the active editor file.
+	 * This is exactly the resolution the shared {@link preferredMarkdownView}
+	 * helper owns, so citations, fixes, and runs all agree on which note
+	 * "current note" means. Kept as a method because it is part of the runner's
+	 * test-facing internal surface.
+	 */
 	private findTargetMarkdownView(): MarkdownView | null {
-		const active = this.deps.app.workspace.getActiveViewOfType(MarkdownView);
-		if (active && active.file) return active;
-		let fallback: MarkdownView | null = null;
-		this.deps.app.workspace.iterateAllLeaves((leaf) => {
-			if (fallback) return;
-			if (leaf.view instanceof MarkdownView && leaf.view.file) {
-				fallback = leaf.view;
-			}
-		});
-		return fallback;
+		return preferredMarkdownView(this.deps.app);
 	}
 
 	loadForActiveNote(): void {
+		// The active leaf changed: any in-flight run belongs to a previous note
+		// and must not be allowed to reach the store/sidebar. Cancel it before
+		// loading state for the newly active note. The commit guards in
+		// commitFull/commitRevise provide defense-in-depth if this abort races
+		// an already-dispatched callback.
+		this.abort();
 		const { app, store, getSettings } = this.deps;
 		const settings = getSettings();
 		const view = app.workspace.getActiveViewOfType(MarkdownView);
@@ -298,216 +327,20 @@ export class InsightsRunner {
 		settings: InsightsSettings;
 		force: boolean;
 	}): { mode: RunMode; reason: string } {
-		const { text, snapshot, reanchored, settings, force } = opts;
-
-		if (force) return { mode: 'full', reason: 'manual regenerate' };
-		if (!snapshot || !reanchored) return { mode: 'full', reason: 'first run for this note' };
-		if (!settings.incrementalEnabled) return { mode: 'full', reason: 'incremental disabled in settings' };
-
-		const totalCurrent = reanchored.insights.filter((i) => i.source.kind === 'current-note').length;
-		const staleFraction = totalCurrent > 0 ? reanchored.staleIds.size / totalCurrent : 0;
-
-		if (staleFraction > settings.staleFractionThreshold) {
-			return { mode: 'full', reason: `stale fraction ${staleFraction.toFixed(2)} exceeds threshold` };
-		}
-
-		const hunks = diff(snapshot.text, text);
-		if (hunks.length === 0 && reanchored.driftedIds.size === 0 && reanchored.staleIds.size === 0) {
-			return { mode: 'reanchor-only', reason: 'no changes since last run' };
-		}
-
-		const coveredRanges = reanchored.insights
-			.filter((i) => !i.stale && i.source.kind === 'current-note')
-			.map((i) => ({ from: i.source.from, to: (i.source as { from: number; to: number }).to }));
-		const allCovered = hunksCoveredByRanges(hunks, coveredRanges);
-
-		if (allCovered && reanchored.staleIds.size === 0 && reanchored.driftedIds.size === 0) {
-			return { mode: 'reanchor-only', reason: 'all changes within existing anchors' };
-		}
-
-		const nextLines = text.split('\n');
-		const formatted = formatHunksForPrompt(hunks, nextLines, {
-			contextLines: 3,
-			maxChars: settings.maxDiffTokens * 4,
-		});
-		const diffTokens = estimateTokens(formatted.text);
-		if (diffTokens > settings.maxDiffTokens) {
-			return { mode: 'full', reason: `diff too large (~${diffTokens} tokens > ${settings.maxDiffTokens})` };
-		}
-
-		return { mode: 'revise', reason: `${reanchored.staleIds.size} stale, ${reanchored.driftedIds.size} drifted, ${hunks.length} hunks` };
+		return decideRunMode(opts);
 	}
 
 	private attachAnchors(insights: Insight[], noteText: string): Insight[] {
-		const lines = noteText.split('\n');
-		const now = Date.now();
-		return insights.map((i) => {
-			const baseId = i.id && i.id.length > 0 ? i.id : crypto.randomUUID();
-			let anchor = '';
-			if (i.source.kind === 'current-note') {
-				const from = clamp(i.source.from, 1, lines.length);
-				const to = clamp(i.source.to, from, lines.length);
-				anchor = lines.slice(from - 1, to).join('\n');
-			} else {
-				anchor = i.currentAnchorText ?? '';
-			}
-			return {
-				...i,
-				id: baseId,
-				originalAnchorText: i.originalAnchorText && i.originalAnchorText.length > 0 ? i.originalAnchorText : anchor,
-				currentAnchorText: anchor,
-				anchorDriftScore: 0,
-				stale: false,
-				createdAt: i.createdAt > 0 ? i.createdAt : now,
-				lastTouchedAt: now,
-				isNew: i.isNew ?? true,
-			};
-		});
+		return attachAnchors(insights, noteText);
 	}
 
 	private commitFull(runCtx: RunCtx, insights: Insight[], settings: InsightsSettings): boolean {
-		if (runCtx.signal.aborted || !this.ensureRunTextStillCurrent(runCtx)) return false;
-		const capped = capByConfidence(insights, settings.maxInsights);
-		this.snapshotByPath.set(runCtx.notePath, {
-			text: runCtx.textAtStart,
-			insights: capped,
-			lastRunAt: Date.now(),
-			lastMode: 'full',
-		});
-		this.lastFullAt = Date.now();
-		this.deps.store.replaceInsights(capped, runCtx.notePath, settings.model, 'full');
-		return true;
+		return this.committer.commitFull(runCtx, insights, settings);
 	}
 
-	private commitRevise(
-		runCtx: RunCtx,
-		ops: ReviseOps,
-		settings: InsightsSettings,
-		baseInsights: Insight[],
-	): boolean {
-		if (runCtx.signal.aborted || !this.ensureRunTextStillCurrent(runCtx)) return false;
-
-		const lines = runCtx.textAtStart.split('\n');
-		const lineCount = lines.length;
-		const knownIds = new Set(baseInsights.map((i) => i.id));
-		const isValidVaultPath = (path: string): boolean => {
-			const f = this.deps.app.vault.getAbstractFileByPath(path);
-			return f instanceof TFile;
-		};
-
-		let rejected = 0;
-
-		const dropSet = new Set<string>();
-		for (const id of ops.drop) {
-			if (knownIds.has(id)) dropSet.add(id);
-			else rejected++;
-		}
-
-		const updateMap = new Map<
-			string,
-			{
-				title?: string;
-				body?: string;
-				source?: Insight['source'];
-				confidence?: number;
-				fix?: Insight['fix'] | null;
-			}
-		>();
-		for (const u of ops.update) {
-			if (!knownIds.has(u.id)) {
-				rejected++;
-				continue;
-			}
-			if (u.source) {
-				if (u.source.kind === 'current-note') {
-					if (u.source.from < 1 || u.source.to < u.source.from || u.source.to > lineCount) {
-						rejected++;
-						continue;
-					}
-				} else if (u.source.kind === 'vault-note' && !isValidVaultPath(u.source.path)) {
-					rejected++;
-					continue;
-				}
-			}
-			updateMap.set(u.id, u);
-		}
-
-		const adds: Insight[] = [];
-		const seenAddKeys = new Set<string>();
-		for (const a of ops.add) {
-			if (a.source.kind === 'current-note') {
-				if (a.source.from < 1 || a.source.to < a.source.from || a.source.to > lineCount) {
-					rejected++;
-					continue;
-				}
-			} else if (!isValidVaultPath(a.source.path)) {
-				rejected++;
-				continue;
-			}
-			const key = `${a.category}|${(a.currentAnchorText ?? '').slice(0, 200)}|${a.title}`;
-			if (seenAddKeys.has(key)) {
-				rejected++;
-				continue;
-			}
-			seenAddKeys.add(key);
-			adds.push(a);
-		}
-
-		const next: Insight[] = [];
-		const now = Date.now();
-		for (const ins of baseInsights) {
-			if (dropSet.has(ins.id)) continue;
-			const u = updateMap.get(ins.id);
-			if (!u) {
-				next.push(ins);
-				continue;
-			}
-			const updated: Insight = {
-				...ins,
-				title: u.title ?? ins.title,
-				body: u.body ?? ins.body,
-				source: u.source ?? ins.source,
-				confidence: u.confidence ?? ins.confidence,
-				fix: u.fix === null ? undefined : u.fix ?? ins.fix,
-				lastTouchedAt: now,
-				isUpdated: true,
-			};
-			if (u.source && u.source.kind === 'current-note') {
-				const slice = lines.slice(u.source.from - 1, u.source.to).join('\n');
-				updated.currentAnchorText = slice;
-				updated.anchorDriftScore = driftScore(updated.originalAnchorText, slice);
-			}
-			next.push(updated);
-		}
-		for (const a of adds) next.push(a);
-
-		const dedupedAndCapped = capByConfidence(dedupeByAnchor(next), settings.maxInsights);
-
-		this.snapshotByPath.set(runCtx.notePath, {
-			text: runCtx.textAtStart,
-			insights: dedupedAndCapped,
-			lastRunAt: Date.now(),
-			lastMode: 'revise',
-		});
-		this.deps.store.replaceInsights(dedupedAndCapped, runCtx.notePath, settings.model, 'revise');
-
-		this.deps.store.pushThinkingStep({
-			kind: 'ops',
-			drop: dropSet.size,
-			update: updateMap.size,
-			add: adds.length,
-			rejected,
-			at: Date.now(),
-		});
-		console.debug('[insights] applied ops', {
-			drop: dropSet.size,
-			update: updateMap.size,
-			add: adds.length,
-			rejected,
-		});
-		return true;
+	private commitRevise(runCtx: RunCtx, ops: ReviseOps, settings: InsightsSettings, baseInsights: Insight[]): boolean {
+		return this.committer.commitRevise(runCtx, ops, settings, baseInsights);
 	}
-
 	private ensureRunTextStillCurrent(runCtx: RunCtx): boolean {
 		const current = this.editorTextForPath(runCtx.notePath);
 		if (current === null || current === runCtx.textAtStart) return true;
@@ -520,38 +353,34 @@ export class InsightsRunner {
 		return false;
 	}
 
-	private editorTextForPath(path: string): string | null {
-		let text: string | null = null;
-		this.deps.app.workspace.iterateAllLeaves((leaf) => {
-			if (text !== null) return;
-			if (leaf.view instanceof MarkdownView && leaf.view.file?.path === path) {
-				text = leaf.view.editor.getValue();
-			}
+	/**
+	 * The path of the current Markdown note, for the commit-guard equality check.
+	 *
+	 * Steps 1-2 (focused MarkdownView, then the root-split most-recent leaf) are
+	 * the same resolution {@link preferredMarkdownView} owns, so this reuses it.
+	 * The last resort is deliberately narrower than the helper's: the guard only
+	 * needs the active editor file's PATH to compare, so it accepts that path
+	 * even when no live MarkdownView displays it. `preferredMarkdownView`
+	 * requires a matching leaf there because target-view resolution must read a
+	 * real editor — a difference pinned by InsightsRunner.activeNote.test.ts.
+	 */
+	private activeNotePath(): string | null {
+		return resolveActiveNotePath(this.deps.app);
+	}
+
+	private ensureRunNoteStillActive(runCtx: RunCtx): boolean {
+		if (isRunForActiveNote(runCtx.notePath, this.activeNotePath())) return true;
+		runCtx.skippedReason =
+			'Active note changed while insights were generating; ignored stale results.';
+		this.deps.store.pushThinkingStep({
+			kind: 'text',
+			text: runCtx.skippedReason,
+			at: Date.now(),
 		});
-		return text;
+		return false;
 	}
-}
 
-function clamp(n: number, min: number, max: number): number {
-	if (n < min) return min;
-	if (n > max) return max;
-	return n;
-}
-
-function dedupeByAnchor(list: Insight[]): Insight[] {
-	const seen = new Map<string, Insight>();
-	for (const ins of list) {
-		const key = `${ins.category}|${(ins.currentAnchorText ?? '').slice(0, 200)}`;
-		const existing = seen.get(key);
-		if (!existing || ins.confidence > existing.confidence) {
-			seen.set(key, ins);
-		}
+	private editorTextForPath(path: string): string | null {
+		return editorTextForPath(this.deps.app, path);
 	}
-	return [...seen.values()];
-}
-
-function capByConfidence(list: Insight[], cap: number): Insight[] {
-	if (list.length <= cap) return list;
-	const sorted = [...list].sort((a, b) => b.confidence - a.confidence);
-	return sorted.slice(0, cap);
 }

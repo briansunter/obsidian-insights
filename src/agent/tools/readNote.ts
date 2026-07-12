@@ -1,8 +1,9 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { TFile, type App } from 'obsidian';
+import { createAbortError } from '../../util/abort';
 
-export function readNote(app: App) {
+export function readNote(app: App, signal?: AbortSignal) {
 	return tool({
 		description:
 			'Read a slice of a vault note by 1-indexed line range. Use this to verify the contents of a note returned by search_vault before citing it.',
@@ -12,11 +13,16 @@ export function readNote(app: App) {
 			to: z.number().int().positive().describe('1-indexed end line, inclusive').default(60),
 		}),
 		execute: async ({ path, from, to }) => {
+			// Pre-abort: a cancelled run must not read the vault at all.
+			if (signal?.aborted) throw createAbortError(signal);
 			const file = app.vault.getAbstractFileByPath(path);
 			if (!(file instanceof TFile)) {
 				return { ok: false, error: `Not a file: ${path}` };
 			}
 			const content = await app.vault.cachedRead(file);
+			// cachedRead yields, so the run may have been cancelled while we waited —
+			// stop before slicing and returning content.
+			if (signal?.aborted) throw createAbortError(signal);
 			const lines = content.split('\n');
 			const start = Math.max(1, Math.min(from, lines.length));
 			const end = Math.max(start, Math.min(to, lines.length));

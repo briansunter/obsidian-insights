@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderInsightCard } from '../../src/ui/InsightCard';
+import { buildBodySignature } from '../../src/ui/InsightsView';
 import { CATEGORY_LABELS } from '../../src/ui/labels';
-import type { Insight } from '../../src/types';
+import { ALL_CATEGORIES, type Insight, type InsightCategory } from '../../src/types';
 import type { InsightsSettings } from '../../src/settings';
 
 // Augment HTMLElement with Obsidian's DOM extension methods for jsdom
@@ -542,60 +543,82 @@ describe('InsightsView body-signature and transient-flag logic', () => {
 		expect(fn).not.toHaveBeenCalled();
 	});
 
-	it('body signature changes when insight content changes', async () => {
-		// Verify that the signature logic distinguishes different insight sets.
-		const { ALL_CATEGORIES } = await import('../../src/types');
-		type InsightLike = { id: string; title: string; body: string; stale: boolean; isNew?: boolean; isUpdated?: boolean };
+	it('body signature changes when insight content changes', () => {
+		// Exercise the real buildBodySignature helper rather than a duplicated
+		// formula: content, transient-flag, and filter changes must all produce
+		// a different signature so the card rebuilds.
+		const allOn = Object.fromEntries(
+			ALL_CATEGORIES.map((c) => [c, true]),
+		) as Record<InsightCategory, boolean>;
+		const settings = { autoRun: true, maxInsights: 6 };
+		const baseState = {
+			status: { kind: 'idle' as const },
+			insights: [makeInsight()],
+			notePath: null,
+		};
 
-		function sig(insights: InsightLike[], statusKind: string, filter: boolean[]): string {
-			const insightSig = insights
-				.map((i) => `${i.id}:${i.title}:${i.body}:${i.stale ? 1 : 0}:${i.isNew ? 1 : 0}:${i.isUpdated ? 1 : 0}`)
-				.join('|');
-			const filterSig = filter.map((f) => (f ? '1' : '0')).join('');
-			return `${statusKind}|${insightSig}|${filterSig}||`;
-		}
-
-		const allTrue = ALL_CATEGORIES.map(() => true);
-		const base = sig([{ id: 'a', title: 'T', body: 'B', stale: false }], 'idle', allTrue);
-		const changed = sig([{ id: 'a', title: 'T2', body: 'B', stale: false }], 'idle', allTrue);
-		const flagChanged = sig([{ id: 'a', title: 'T', body: 'B', stale: false, isNew: true }], 'idle', allTrue);
-		const filterChanged = sig([{ id: 'a', title: 'T', body: 'B', stale: false }], 'idle', allTrue.map((_, i) => i !== 0));
+		const base = buildBodySignature(baseState, allOn, settings);
+		const changed = buildBodySignature(
+			{ ...baseState, insights: [makeInsight({ title: 'Different' })] },
+			allOn,
+			settings,
+		);
+		const flagChanged = buildBodySignature(
+			{ ...baseState, insights: [makeInsight({ isNew: true })] },
+			allOn,
+			settings,
+		);
+		const filterChanged = buildBodySignature(
+			baseState,
+			{ ...allOn, improvement: false },
+			settings,
+		);
 
 		expect(base).not.toBe(changed);
 		expect(base).not.toBe(flagChanged);
 		expect(base).not.toBe(filterChanged);
 	});
 
-	it('body signature is unchanged when only thinking steps change', async () => {
-		// Thinking steps are NOT part of the body signature, so they should not
-		// cause a body rebuild.
-		const { ALL_CATEGORIES } = await import('../../src/types');
-		type InsightLike = { id: string; title: string; body: string; stale: boolean; isNew?: boolean; isUpdated?: boolean };
+	it('body signature is unchanged when only thinking steps change', () => {
+		// Thinking steps are rendered separately and must not trigger a rebuild.
+		const allOn = Object.fromEntries(
+			ALL_CATEGORIES.map((c) => [c, true]),
+		) as Record<InsightCategory, boolean>;
+		const settings = { autoRun: true, maxInsights: 6 };
+		const state = {
+			status: { kind: 'generating' as const, mode: 'full' as const, startedAt: 1 },
+			insights: [makeInsight()],
+			notePath: null,
+		};
+		const before = { ...state, thinking: [] };
+		const after = {
+			...state,
+			thinking: [{ kind: 'text' as const, text: 'new reasoning step', at: 2 }],
+		};
 
-		function sig(insights: InsightLike[], statusKind: string, filter: boolean[]): string {
-			const insightSig = insights
-				.map((i) => `${i.id}:${i.title}:${i.body}:${i.stale ? 1 : 0}:${i.isNew ? 1 : 0}:${i.isUpdated ? 1 : 0}`)
-				.join('|');
-			const filterSig = filter.map((f) => (f ? '1' : '0')).join('');
-			return `${statusKind}|${insightSig}|${filterSig}||`;
-		}
-
-		const allTrue = ALL_CATEGORIES.map(() => true);
-		const insights: InsightLike[] = [{ id: 'a', title: 'T', body: 'B', stale: false }];
-
-		// Same status, same insights — thinking-only change should give same sig.
-		const before = sig(insights, 'generating', allTrue);
-		const after = sig(insights, 'generating', allTrue);
-		expect(before).toBe(after);
+		// buildBodySignature reads only status/insights/notePath, so adding a
+		// thinking step (which lives elsewhere on state) leaves the sig stable.
+		expect(buildBodySignature(before, allOn, settings)).toBe(
+			buildBodySignature(after, allOn, settings),
+		);
 	});
 
-	it('body signature differs when status kind changes (idle → generating with no insights)', async () => {
-		const { ALL_CATEGORIES } = await import('../../src/types');
-		const allTrue = ALL_CATEGORIES.map(() => true);
-		const filterSig = allTrue.map((f) => (f ? '1' : '0')).join('');
+	it('body signature differs when status kind changes (idle → generating with no insights)', () => {
+		const allOn = Object.fromEntries(
+			ALL_CATEGORIES.map((c) => [c, true]),
+		) as Record<InsightCategory, boolean>;
+		const settings = { autoRun: true, maxInsights: 6 };
 
-		const idleSig = `idle||${filterSig}||`;
-		const generatingSig = `generating||${filterSig}||`;
+		const idleSig = buildBodySignature(
+			{ status: { kind: 'idle' }, insights: [], notePath: null },
+			allOn,
+			settings,
+		);
+		const generatingSig = buildBodySignature(
+			{ status: { kind: 'generating', mode: 'full', startedAt: 1 }, insights: [], notePath: null },
+			allOn,
+			settings,
+		);
 
 		expect(idleSig).not.toBe(generatingSig);
 	});

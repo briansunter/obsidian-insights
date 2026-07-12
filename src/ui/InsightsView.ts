@@ -1,13 +1,19 @@
-import { ItemView, type WorkspaceLeaf } from 'obsidian';
-import type { Insight, InsightCategory, RunMode } from '../types';
+import { ItemView, Notice, type WorkspaceLeaf } from 'obsidian';
+import type { InsightCategory, RunMode } from '../types';
 import { ALL_CATEGORIES } from '../types';
 import type { InsightsStore, InsightsState } from '../runner/InsightsStore';
 import type { InsightsRunner } from '../runner/InsightsRunner';
 import type { InsightsSettings } from '../settings';
-import { renderInsightCard } from './InsightCard';
+import { renderInsightsBody } from './insightsBody';
 import { renderThinkingPanel } from './ThinkingPanel';
 import { CATEGORY_LABELS } from './labels';
 import { debounce } from '../util/debounce';
+import { buildBodySignature } from './bodySignature';
+
+// Keep the existing public import path stable while the pure helper lives in
+// its own module with the rest of the body-rendering logic.
+export { buildBodySignature } from './bodySignature';
+export type { BodySignatureSettings } from './bodySignature';
 
 export const INSIGHTS_VIEW_TYPE = 'insights-view';
 
@@ -41,6 +47,7 @@ export class InsightsView extends ItemView {
 	private lastBodySig = '';
 	// Timer for clearing isNew/isUpdated transient flags after a short delay.
 	private clearFlagsTimer: ReturnType<typeof setTimeout> | null = null;
+	private cardHandles = new Set<() => void>();
 
 	constructor(leaf: WorkspaceLeaf, deps: InsightsViewDeps) {
 		super(leaf);
@@ -51,7 +58,7 @@ export class InsightsView extends ItemView {
 		this.debouncedSaveGuidance = debounce((value: string) => {
 			const settings = this.deps.getSettings();
 			settings.defaultGuidance = value;
-			void this.deps.saveSettings();
+			void this.persistSettings();
 		}, 500);
 	}
 
@@ -77,12 +84,20 @@ export class InsightsView extends ItemView {
 		this.bodyEl = root.createDiv({ cls: 'insights-body' });
 		this.footerEl = root.createDiv({ cls: 'insights-footer' });
 
+		// The body DOM above is fresh and empty, but lastBodySig survives onClose()
+		// (only onClose's timer/unsubscribe cleanup runs — the cache is never reset).
+		// Without invalidating it here, an unchanged store state would produce the
+		// same signature and renderBodyIfChanged would skip the initial render,
+		// leaving a reopened sidebar blank until the next state change.
+		this.lastBodySig = '';
+
 		this.unsubscribe = this.deps.store.subscribe((state) => this.render(state));
 	}
 
 	async onClose(): Promise<void> {
 		// Flush so any pending guidance text is saved rather than discarded.
 		this.debouncedSaveGuidance.flush();
+		this.disposeCardFlows();
 		this.unsubscribe?.();
 		this.unsubscribe = null;
 		if (this.clearFlagsTimer !== null) {
@@ -228,21 +243,12 @@ export class InsightsView extends ItemView {
 	}
 
 	/**
-	 * Compute a cheap signature over the parts of state that determine what
-	 * the body renders. We skip rebuilding the DOM when the signature is
-	 * unchanged — avoiding thrash during streaming thinking steps.
+	 * Delegates to {@link buildBodySignature}; see that helper for which fields
+	 * participate. Skipping rebuilds on an unchanged signature avoids DOM thrash
+	 * during streaming thinking steps.
 	 */
 	private bodySignature(state: InsightsState): string {
-		const statusKind = state.status.kind;
-		const insightSig = state.insights
-			.map((i) => `${i.id}:${i.title}:${i.body}:${i.stale ? 1 : 0}:${i.isNew ? 1 : 0}:${i.isUpdated ? 1 : 0}`)
-			.join('|');
-		const filterSig = ALL_CATEGORIES.map((c) => (this.filter[c] ? '1' : '0')).join('');
-		const settings = this.deps.getSettings();
-		const autoRunSig = settings.autoRun ? '1' : '0';
-		const maxInsightsSig = String(settings.maxInsights ?? '');
-		// Status kind drives which empty-state is shown (skeleton, error text, idle hint).
-		return `${statusKind}|${insightSig}|${filterSig}|${autoRunSig}|${maxInsightsSig}`;
+		return buildBodySignature(state, this.filter, this.deps.getSettings());
 	}
 
 	private renderBodyIfChanged(state: InsightsState): void {
@@ -272,73 +278,19 @@ export class InsightsView extends ItemView {
 	}
 
 	private renderBody(state: InsightsState): void {
-		this.bodyEl.empty();
-		const settings = this.deps.getSettings();
-
-		const isGenerating = state.status.kind === 'generating';
-		const visible = this.filterInsights(state.insights);
-
-		if (visible.length === 0) {
-			if (isGenerating) {
-				this.renderSkeleton();
-			} else if (state.status.kind === 'error') {
-				this.bodyEl.createDiv({
-					cls: 'insights-empty',
-					text: state.status.message,
-				});
-			} else {
-				this.bodyEl.createDiv({
-					cls: 'insights-empty',
-					text: settings.autoRun
-						? 'Type in a note for a moment and insights will appear here.'
-						: 'Auto-run is disabled. Click Regenerate to fetch insights for the active note.',
-				});
-			}
-			return;
-		}
-
-		const groups = new Map<InsightCategory, Insight[]>();
-		for (const insight of visible) {
-			const arr = groups.get(insight.category) ?? [];
-			arr.push(insight);
-			groups.set(insight.category, arr);
-		}
-
-		for (const category of ALL_CATEGORIES) {
-			const items = groups.get(category);
-			if (!items || items.length === 0) continue;
-			const group = this.bodyEl.createDiv({ cls: 'insights-group' });
-			group.createDiv({
-				cls: 'insights-group__heading',
-				text: `${CATEGORY_LABELS[category]} · ${items.length}`,
-			});
-			for (const insight of items) {
-				renderInsightCard(group, {
-					insight,
-					app: this.app,
-					notePath: state.notePath,
-					parent: this,
-					getSettings: this.deps.getSettings,
-					onDismiss: (id) => this.deps.store.dismissInsight(id),
-					onApplied: (id) => this.deps.store.dismissInsight(id),
-				});
-			}
-		}
-
-		if (isGenerating && visible.length < settings.maxInsights) {
-			this.renderInlineSpinner();
-		}
-	}
-
-	private renderSkeleton(): void {
-		const skel = this.bodyEl.createDiv({ cls: 'insights-skeleton' });
-		skel.createDiv({ cls: 'insights-skeleton__line' });
-		skel.createDiv({ cls: 'insights-skeleton__line' });
-		skel.createDiv({ cls: 'insights-skeleton__line is-short' });
-	}
-
-	private renderInlineSpinner(): void {
-		this.bodyEl.createDiv({ cls: 'insights-thinking-trail', text: 'Looking for more…' });
+		this.disposeCardFlows();
+		const handles = renderInsightsBody({
+			bodyEl: this.bodyEl,
+			state,
+			filter: this.filter,
+			settings: this.deps.getSettings(),
+			app: this.app,
+			parent: this,
+			getSettings: this.deps.getSettings,
+			onDismiss: (id) => this.deps.store.dismissInsight(id),
+			onApplied: (id) => this.deps.store.dismissInsight(id),
+		});
+		for (const handle of handles) this.cardHandles.add(() => handle.dispose());
 	}
 
 	private renderFooter(state: InsightsState): void {
@@ -351,15 +303,28 @@ export class InsightsView extends ItemView {
 		this.footerEl.setText(parts.join(' · '));
 	}
 
-	private filterInsights(insights: Insight[]): Insight[] {
-		return insights.filter((i) => this.filter[i.category] !== false);
-	}
-
 	private async togglePause(): Promise<void> {
 		const settings = this.deps.getSettings();
 		settings.paused = !settings.paused;
-		await this.deps.saveSettings();
+		await this.persistSettings();
 		this.renderStatus(this.deps.store.getState());
+	}
+
+	private async persistSettings(): Promise<void> {
+		try {
+			await this.deps.saveSettings();
+		} catch (err) {
+			console.error('[insights] settings save failed:', err);
+			new Notice('Insights: settings could not be saved; changes were reverted.');
+			if (this.guidanceEl) {
+				this.guidanceEl.value = this.deps.getSettings().defaultGuidance ?? '';
+			}
+		}
+	}
+
+	private disposeCardFlows(): void {
+		for (const dispose of this.cardHandles) dispose();
+		this.cardHandles.clear();
 	}
 }
 

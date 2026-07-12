@@ -1,8 +1,9 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import type { App } from 'obsidian';
+import { createAbortError } from '../../util/abort';
 
-export function listRecentNotes(app: App) {
+export function listRecentNotes(app: App, signal?: AbortSignal) {
 	return tool({
 		description:
 			'List recently-modified notes in the vault. Useful for connections to current thinking — what the user has been working on lately.',
@@ -11,6 +12,8 @@ export function listRecentNotes(app: App) {
 			sinceDays: z.number().int().positive().max(90).default(14),
 		}),
 		execute: async ({ limit, sinceDays }) => {
+			// Pre-abort: a cancelled run must not enumerate the vault for a recency scan.
+			if (signal?.aborted) throw createAbortError(signal);
 			const cutoff = Date.now() - sinceDays * 86400000;
 			const files = app.vault.getMarkdownFiles();
 			const recent = files

@@ -4,6 +4,8 @@ import type { Insight, InsightFix } from '../types';
 import type { InsightsSettings } from '../settings';
 import { pickModel } from './provider';
 import { clamp, findExactInLines, findFuzzyInLines } from '../util/anchors';
+import { findMarkdownViewForPath } from '../ui/markdownView';
+import { createAbortError, isAbortError } from '../util/abort';
 
 const APPLY_SYSTEM_PROMPT = `You are an inline code-and-prose editor. You will be shown an insight describing a needed change, plus the LITERAL CURRENT CONTENT of the lines the insight points at. The user may have edited that content since the insight was generated — always work from the current content, not the original.
 
@@ -33,12 +35,14 @@ export interface AutoFixResult {
 export async function requestAutoFix(deps: AutoFixDeps): Promise<AutoFixResult | null> {
 	const { app, settings, insight, notePath, guidance, signal } = deps;
 
-	const view = await openOrFindView(app, notePath);
+	throwIfAborted(signal);
+	const view = await openOrFindView(app, notePath, signal);
 	if (!view) {
 		console.warn('[insights] auto-fix: cannot open view for', notePath);
 		return null;
 	}
 
+	throwIfAborted(signal);
 	const lines = view.editor.getValue().split('\n');
 	if (lines.length === 0) return null;
 
@@ -98,6 +102,7 @@ export async function requestAutoFix(deps: AutoFixDeps): Promise<AutoFixResult |
 
 	let raw: string;
 	try {
+		throwIfAborted(signal);
 		const result = await generateText({
 			model: pickModel(settings),
 			system: APPLY_SYSTEM_PROMPT,
@@ -106,12 +111,15 @@ export async function requestAutoFix(deps: AutoFixDeps): Promise<AutoFixResult |
 			maxTokens: Math.max(1, settings.maxTokens),
 			temperature: 0.1,
 		});
+		throwIfAborted(signal);
 		raw = result.text ?? '';
 	} catch (err) {
+		if (isAbortError(err) || signal?.aborted) throw err;
 		console.warn('[insights] auto-fix: LLM call threw:', err);
 		return null;
 	}
 
+	throwIfAborted(signal);
 	const newText = stripCodeFences(raw);
 	if (newText.length === 0 && currentContent.length > 0) {
 		console.warn('[insights] auto-fix: model returned empty for non-empty range');
@@ -149,27 +157,26 @@ function locateRange(lines: string[], insight: Insight): { from: number; to: num
 	return null;
 }
 
-async function openOrFindView(app: App, path: string): Promise<MarkdownView | null> {
-	let found: MarkdownView | null = null;
-	app.workspace.iterateAllLeaves((leaf) => {
-		if (found) return;
-		if (leaf.view instanceof MarkdownView && leaf.view.file?.path === path) {
-			found = leaf.view;
-		}
-	});
-	if (found) return found;
+async function openOrFindView(
+	app: App,
+	path: string,
+	signal?: AbortSignal,
+): Promise<MarkdownView | null> {
+	throwIfAborted(signal);
+	const existing = findMarkdownViewForPath(app, path);
+	if (existing) return existing;
 
 	const file = app.vault.getAbstractFileByPath(path);
 	if (file instanceof TFile) {
 		await app.workspace.openLinkText(path, '', false);
-		app.workspace.iterateAllLeaves((leaf) => {
-			if (found) return;
-			if (leaf.view instanceof MarkdownView && leaf.view.file?.path === path) {
-				found = leaf.view;
-			}
-		});
+		throwIfAborted(signal);
+		return findMarkdownViewForPath(app, path);
 	}
-	return found;
+	return null;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+	if (signal?.aborted) throw createAbortError(signal);
 }
 
 function stripCodeFences(s: string): string {

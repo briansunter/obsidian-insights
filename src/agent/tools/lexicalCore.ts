@@ -1,9 +1,16 @@
 import type { App, TFile } from 'obsidian';
+import { createAbortError } from '../../util/abort';
 
 export interface LexicalCoreDeps {
 	app: App;
 	maxFiles: number;
 	maxFileSizeKb: number;
+	/**
+	 * Run-level cancellation signal (from AgentClient.run). When aborted,
+	 * scoreLexical stops promptly — before enumerating files and before/after
+	 * each async file read — rejecting with a standard AbortError.
+	 */
+	signal?: AbortSignal;
 }
 
 export interface LexicalHit {
@@ -43,11 +50,17 @@ export async function scoreLexical(deps: LexicalCoreDeps, query: string): Promis
 	const queryTokens = tokenize(query);
 	if (queryTokens.length === 0) return [];
 
+	// Pre-abort: never enumerate the vault when the run is already cancelled.
+	if (deps.signal?.aborted) throw createAbortError(deps.signal);
+
 	const files = deps.app.vault.getMarkdownFiles().slice(0, deps.maxFiles);
 	const maxBytes = deps.maxFileSizeKb * 1024;
 	const results: LexicalHit[] = [];
 
 	for (const file of files) {
+		// Check before each async read so a cancellation between files stops
+		// the scan without reading the next file.
+		if (deps.signal?.aborted) throw createAbortError(deps.signal);
 		if (file.stat.size > maxBytes) continue;
 		let content: string;
 		try {
@@ -55,6 +68,9 @@ export async function scoreLexical(deps: LexicalCoreDeps, query: string): Promis
 		} catch {
 			continue;
 		}
+		// Re-check after the await: cachedRead yields, so the signal may have
+		// fired while we waited — stop before scoring this file.
+		if (deps.signal?.aborted) throw createAbortError(deps.signal);
 		const cache = deps.app.metadataCache.getFileCache(file);
 		const headings = cache?.headings?.map((h) => h.heading.toLowerCase()) ?? [];
 		const headingHit = headings.some((h) => queryTokens.some((t) => h.includes(t)));

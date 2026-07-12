@@ -1,5 +1,14 @@
 import { fnv1a32 } from './hash';
 
+/**
+ * Conservative ceiling on the number of LCS matrix cells ((m+1)*(n+1)) we are
+ * willing to allocate. The precise diff is O(m*n) in time and memory and can
+ * freeze the editor on very large notes; inputs exceeding this budget fall
+ * back to a single coarse replacement hunk instead. Chosen to comfortably
+ * accommodate realistic notes while keeping the worst case snappy.
+ */
+export const MAX_LCS_CELLS = 4_000_000;
+
 export interface DiffHunk {
 	oldFrom: number;
 	oldTo: number;
@@ -10,12 +19,25 @@ export interface DiffHunk {
 }
 
 export function diff(prev: string, next: string): DiffHunk[] {
+	// Fast path: identical inputs produce no hunks. Avoids the O(m*n) LCS
+	// allocation entirely, which matters for large unchanged notes.
+	if (prev === next) return [];
+
 	const a = prev.split('\n');
 	const b = next.split('\n');
 	const m = a.length;
 	const n = b.length;
 
 	if (m === 0 && n === 0) return [];
+
+	// Budget guard: bail out of the quadratic LCS when the matrix would exceed
+	// MAX_LCS_CELLS. The check is overflow-safe — it compares against the
+	// floor of the budget divided by one dimension rather than multiplying the
+	// two (possibly huge) line counts, so it stays exact for any input size.
+	const cellsPerRow = m + 1;
+	if (n + 1 > Math.floor(MAX_LCS_CELLS / cellsPerRow)) {
+		return coarseReplacement(a, b, m, n);
+	}
 
 	const hashesA = a.map(hashLine);
 	const hashesB = b.map(hashLine);
@@ -29,6 +51,23 @@ interface Op {
 	kind: 'eq' | 'del' | 'ins';
 	oldIdx?: number;
 	newIdx?: number;
+}
+
+/**
+ * Fallback used when the precise O(m*n) LCS diff would exceed the cell budget.
+ * Emits a single coarse replacement hunk spanning the whole old and new
+ * documents. Range and empty-side semantics mirror what `groupHunks` produces:
+ * a pure insertion has `oldTo = oldFrom - 1`, a pure deletion has
+ * `newTo = newFrom - 1`, and a full replacement uses inclusive `1..m` / `1..n`.
+ */
+function coarseReplacement(a: string[], b: string[], m: number, n: number): DiffHunk[] {
+	if (m === 0) {
+		return [{ oldFrom: 1, oldTo: 0, newFrom: 1, newTo: n, oldLines: [], newLines: b.slice() }];
+	}
+	if (n === 0) {
+		return [{ oldFrom: 1, oldTo: m, newFrom: 1, newTo: 0, oldLines: a.slice(), newLines: [] }];
+	}
+	return [{ oldFrom: 1, oldTo: m, newFrom: 1, newTo: n, oldLines: a.slice(), newLines: b.slice() }];
 }
 
 function buildLcs(a: number[], b: number[]): number[][] {

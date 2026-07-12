@@ -183,9 +183,52 @@ export class App {
 	workspace = new Workspace();
 }
 
+// Minimal stand-ins for the obsidian workspace-parent hierarchy. The mock's
+// getMostRecentLeaf ignores its `root` argument (it returns a configurable
+// leaf); these exist so workspace.rootSplit is a real, assignable value.
+export class WorkspaceParent {}
+
+export class WorkspaceRoot extends WorkspaceParent {}
+
 export class Workspace {
+	// Mirrors `Workspace.rootSplit`. getMostRecentLeaf scopes to this in source.
+	rootSplit: WorkspaceRoot = new WorkspaceRoot();
+	// Mirrors `Workspace.activeEditor`. Tests assign a MarkdownView (or null).
+	activeEditor: MarkdownView | null = null;
+	private activeView: MarkdownView | null = null;
+	private mostRecentLeaf: WorkspaceLeaf | null = null;
+	private leaves: WorkspaceLeaf[] = [];
+	// Records the last `root` arg passed to getMostRecentLeaf, so tests can
+	// assert the source scopes the fallback to workspace.rootSplit.
+	mostRecentLeafRoot: WorkspaceParent | null = null;
+	// Registered event handlers, keyed by event name. The real Workspace is not
+	// an EventEmitter tests can pump, so the mock stores handlers itself and
+	// exposes `emit` as a test hook to dispatch them (in registration order).
+	private handlers = new Map<string, Array<{ ref: EventRef; handler: (...args: unknown[]) => void }>>();
+	private nextRefId = 1;
+	// Captured onLayoutReady callback. Real Obsidian fires it once layout is ready
+	// (immediately if already ready); the mock never auto-fires so tests can drive
+	// it after building lifecycle state (e.g. after the plugin unloads).
+	private layoutReadyCallback: (() => void) | null = null;
+
+	/** Test hook: the view getActiveViewOfType returns (null = nothing focused). */
+	setActiveView(view: MarkdownView | null): void {
+		this.activeView = view;
+	}
 	getActiveViewOfType<T>(_type: new (...args: unknown[]) => T): T | null {
-		return null;
+		return this.activeView as T | null;
+	}
+	/** Test hook: the leaf getMostRecentLeaf returns. */
+	setMostRecentLeaf(leaf: WorkspaceLeaf | null): void {
+		this.mostRecentLeaf = leaf;
+	}
+	/** Test hook: leaves iterateAllLeaves surfaces (defaults to empty = no-op). */
+	setLeaves(leaves: WorkspaceLeaf[]): void {
+		this.leaves = leaves;
+	}
+	getMostRecentLeaf(root?: WorkspaceParent): WorkspaceLeaf | null {
+		this.mostRecentLeafRoot = root ?? null;
+		return this.mostRecentLeaf;
 	}
 	getLeavesOfType(_type: string): WorkspaceLeaf[] {
 		return [];
@@ -194,12 +237,43 @@ export class Workspace {
 		return null;
 	}
 	revealLeaf(_leaf: WorkspaceLeaf): void {}
-	iterateAllLeaves(_callback: (leaf: WorkspaceLeaf) => void): void {}
-	on(_event: string, _handler: (...args: unknown[]) => void): EventRef {
-		return { id: 0 } as EventRef;
+	iterateAllLeaves(callback: (leaf: WorkspaceLeaf) => void): void {
+		for (const leaf of this.leaves) callback(leaf);
+	}
+	onLayoutReady(callback: () => void): EventRef {
+		this.layoutReadyCallback = callback;
+		return { id: this.nextRefId++ };
+	}
+	/** Test hook: fire the captured onLayoutReady callback, if any. */
+	fireLayoutReady(): void {
+		this.layoutReadyCallback?.();
+	}
+	on(event: string, handler: (...args: unknown[]) => void): EventRef {
+		const ref: EventRef = { id: this.nextRefId++ };
+		let list = this.handlers.get(event);
+		if (!list) {
+			list = [];
+			this.handlers.set(event, list);
+		}
+		list.push({ ref, handler });
+		return ref;
 	}
 	off(_event: string, _handler: (...args: unknown[]) => void): void {}
-	offref(_ref: EventRef): void {}
+	offref(ref: EventRef): void {
+		for (const list of this.handlers.values()) {
+			const idx = list.findIndex((entry) => entry.ref.id === ref.id);
+			if (idx >= 0) {
+				list.splice(idx, 1);
+				break;
+			}
+		}
+	}
+	/** Test hook: dispatch a registered event to its handlers, in registration order. */
+	emit(event: string, ...args: unknown[]): void {
+		const list = this.handlers.get(event);
+		if (!list) return;
+		for (const { handler } of list) handler(...args);
+	}
 }
 
 export class WorkspaceLeaf {

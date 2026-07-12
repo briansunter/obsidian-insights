@@ -1,0 +1,264 @@
+import { TFile, type App } from 'obsidian';
+import type { Insight, ReviseOps } from '../types';
+import type { InsightsSettings } from '../settings';
+import { driftScore } from '../util/levenshtein';
+import { InsightsStore } from './InsightsStore';
+import {
+	isValidCurrentNoteFixRange,
+	isValidCurrentNoteRange,
+} from './runnerPredicates';
+import type { RunCtx, RunSnapshot } from './runnerTypes';
+
+export interface RunnerCommitterDeps {
+	app: App;
+	store: InsightsStore;
+	snapshotByPath: Map<string, RunSnapshot>;
+	lastFullAtByPath: Map<string, number>;
+	ensureRunTextStillCurrent: (runCtx: RunCtx) => boolean;
+	ensureRunNoteStillActive: (runCtx: RunCtx) => boolean;
+}
+
+export function pruneExpiredFullRuns(
+	lastFullAtByPath: Map<string, number>,
+	now: number,
+	cooldownMs: number,
+): void {
+	if (cooldownMs <= 0) {
+		lastFullAtByPath.clear();
+		return;
+	}
+	for (const [path, at] of lastFullAtByPath) {
+		if (now - at >= cooldownMs) lastFullAtByPath.delete(path);
+	}
+}
+
+export class RunnerCommitter {
+	private deps: RunnerCommitterDeps;
+
+	constructor(deps: RunnerCommitterDeps) {
+		this.deps = deps;
+	}
+
+	commitFull(runCtx: RunCtx, insights: Insight[], settings: InsightsSettings): boolean {
+		if (!this.canCommit(runCtx)) return false;
+
+		// ADR-0004 backstop: a provenance-accepted vault-note path must still point
+		// at a file that exists at commit time. An outgoing-link target may be
+		// unresolved, or the note may have been deleted mid-run.
+		const existing = this.filterExistingVaultSources(insights);
+		const lineCount = runCtx.textAtStart.split('\n').length;
+		const bounded = this.filterValidCurrentNoteRanges(existing, lineCount);
+		const fixedSanitized = this.sanitizeCurrentNoteFixes(bounded, lineCount);
+		const capped = capByConfidence(fixedSanitized, settings.maxInsights);
+
+		this.deps.snapshotByPath.set(runCtx.notePath, {
+			text: runCtx.textAtStart,
+			insights: capped,
+			lastRunAt: Date.now(),
+			lastMode: 'full',
+		});
+		const now = Date.now();
+		pruneExpiredFullRuns(this.deps.lastFullAtByPath, now, settings.cooldownAfterFullMs);
+		this.deps.lastFullAtByPath.set(runCtx.notePath, now);
+		this.deps.store.replaceInsights(capped, runCtx.notePath, settings.model, 'full');
+		return true;
+	}
+
+	commitRevise(
+		runCtx: RunCtx,
+		ops: ReviseOps,
+		settings: InsightsSettings,
+		baseInsights: Insight[],
+	): boolean {
+		if (!this.canCommit(runCtx)) return false;
+
+		const lines = runCtx.textAtStart.split('\n');
+		const lineCount = lines.length;
+		const knownIds = new Set(baseInsights.map((i) => i.id));
+		const isValidVaultPath = (path: string): boolean => {
+			const f = this.deps.app.vault.getAbstractFileByPath(path);
+			return f instanceof TFile;
+		};
+
+		let rejected = 0;
+		const dropSet = new Set<string>();
+		for (const id of ops.drop) {
+			if (knownIds.has(id)) dropSet.add(id);
+			else rejected++;
+		}
+
+		const updateMap = new Map<
+			string,
+			{
+				title?: string;
+				body?: string;
+				source?: Insight['source'];
+				confidence?: number;
+				fix?: Insight['fix'] | null;
+			}
+		>();
+		for (const u of ops.update) {
+			if (!knownIds.has(u.id)) {
+				rejected++;
+				continue;
+			}
+			if (u.source) {
+				if (u.source.kind === 'current-note') {
+					if (!isValidCurrentNoteRange(u.source, lineCount)) {
+						rejected++;
+						continue;
+					}
+				} else if (!isValidVaultPath(u.source.path)) {
+					rejected++;
+					continue;
+				}
+			}
+			updateMap.set(u.id, u);
+		}
+
+		const adds: Insight[] = [];
+		const seenAddKeys = new Set<string>();
+		for (const a of ops.add) {
+			if (a.source.kind === 'current-note') {
+				if (!isValidCurrentNoteRange(a.source, lineCount)) {
+					rejected++;
+					continue;
+				}
+			} else if (!isValidVaultPath(a.source.path)) {
+				rejected++;
+				continue;
+			}
+			const key = `${a.category}|${(a.currentAnchorText ?? '').slice(0, 200)}|${a.title}`;
+			if (seenAddKeys.has(key)) {
+				rejected++;
+				continue;
+			}
+			seenAddKeys.add(key);
+			adds.push(a);
+		}
+
+		const next: Insight[] = [];
+		const now = Date.now();
+		for (const ins of baseInsights) {
+			if (dropSet.has(ins.id)) continue;
+			const u = updateMap.get(ins.id);
+			if (!u) {
+				next.push(ins);
+				continue;
+			}
+			const updated: Insight = {
+				...ins,
+				title: u.title ?? ins.title,
+				body: u.body ?? ins.body,
+				source: u.source ?? ins.source,
+				confidence: u.confidence ?? ins.confidence,
+				fix: u.fix === null ? undefined : u.fix ?? ins.fix,
+				lastTouchedAt: now,
+				isUpdated: true,
+			};
+			if (u.source && u.source.kind === 'current-note') {
+				const slice = lines.slice(u.source.from - 1, u.source.to).join('\n');
+				updated.currentAnchorText = slice;
+				updated.anchorDriftScore = driftScore(updated.originalAnchorText, slice);
+			}
+			next.push(updated);
+		}
+		for (const a of adds) next.push(a);
+
+		const fixSanitized = this.sanitizeCurrentNoteFixes(next, lineCount);
+		const dedupedAndCapped = capByConfidence(dedupeByAnchor(fixSanitized), settings.maxInsights);
+
+		this.deps.snapshotByPath.set(runCtx.notePath, {
+			text: runCtx.textAtStart,
+			insights: dedupedAndCapped,
+			lastRunAt: Date.now(),
+			lastMode: 'revise',
+		});
+		this.deps.store.replaceInsights(dedupedAndCapped, runCtx.notePath, settings.model, 'revise');
+		this.deps.store.pushThinkingStep({
+			kind: 'ops',
+			drop: dropSet.size,
+			update: updateMap.size,
+			add: adds.length,
+			rejected,
+			at: Date.now(),
+		});
+		console.debug('[insights] applied ops', {
+			drop: dropSet.size,
+			update: updateMap.size,
+			add: adds.length,
+			rejected,
+		});
+		return true;
+	}
+
+	private canCommit(runCtx: RunCtx): boolean {
+	return (
+		!runCtx.signal.aborted &&
+		this.deps.ensureRunTextStillCurrent(runCtx) &&
+		this.deps.ensureRunNoteStillActive(runCtx)
+	);
+	}
+
+	private filterExistingVaultSources(insights: Insight[]): Insight[] {
+		const out: Insight[] = [];
+		for (const ins of insights) {
+			if (ins.source.kind === 'vault-note') {
+				const file = this.deps.app.vault.getAbstractFileByPath(ins.source.path);
+				if (!(file instanceof TFile)) {
+					console.warn(
+						'[insights] dropped vault-note insight at commit: path is not an existing file',
+						ins.source.path,
+					);
+					continue;
+				}
+			}
+			out.push(ins);
+		}
+		return out;
+	}
+
+	private filterValidCurrentNoteRanges(insights: Insight[], lineCount: number): Insight[] {
+		const out: Insight[] = [];
+		for (const ins of insights) {
+			if (ins.source.kind === 'current-note' && !isValidCurrentNoteRange(ins.source, lineCount)) {
+				console.warn(
+					'[insights] dropped current-note insight at full commit: source range out of bounds',
+					{ from: ins.source.from, to: ins.source.to, lineCount },
+				);
+				continue;
+			}
+			out.push(ins);
+		}
+		return out;
+	}
+
+	private sanitizeCurrentNoteFixes(insights: Insight[], lineCount: number): Insight[] {
+		return insights.map((ins) => {
+			if (ins.source.kind !== 'current-note' || !ins.fix) return ins;
+			if (isValidCurrentNoteFixRange(ins.fix, lineCount)) return ins;
+			console.warn('[insights] stripped out-of-bounds fix from current-note insight', {
+				from: ins.fix.from,
+				to: ins.fix.to,
+				lineCount,
+			});
+			return { ...ins, fix: undefined };
+		});
+	}
+}
+
+function dedupeByAnchor(list: Insight[]): Insight[] {
+	const seen = new Map<string, Insight>();
+	for (const ins of list) {
+		const key = `${ins.category}|${(ins.currentAnchorText ?? '').slice(0, 200)}`;
+		const existing = seen.get(key);
+		if (!existing || ins.confidence > existing.confidence) seen.set(key, ins);
+	}
+	return [...seen.values()];
+}
+
+function capByConfidence(list: Insight[], cap: number): Insight[] {
+	if (list.length <= cap) return list;
+	const sorted = [...list].sort((a, b) => b.confidence - a.confidence);
+	return sorted.slice(0, cap);
+}

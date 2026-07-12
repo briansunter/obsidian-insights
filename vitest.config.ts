@@ -8,30 +8,14 @@ export default defineConfig({
 			provider: 'v8',
 			reporter: ['text', 'json', 'html'],
 			include: ['src/**/*.ts'],
-			exclude: [
-				'src/main.ts',
-				'src/settings.ts',
-				'src/ui/**',
-				'src/agent/AgentClient.ts',
-				'src/agent/autoFix.ts',
-				'src/agent/provider.ts',
-				'src/agent/tools/searchVaultQmd.ts',
-				'src/agent/tools/readNote.ts',
-				'src/agent/tools/listBacklinks.ts',
-				'src/agent/tools/listOutgoingLinks.ts',
-				'src/agent/tools/getNoteMetadata.ts',
-				'src/agent/tools/findNotesByTag.ts',
-				'src/agent/tools/listRecentNotes.ts',
-				'src/agent/tools/index.ts',
-				'src/util/nodeFetch.ts',
-				'src/runner/EditorWatcher.ts',
-				'src/runner/InsightsRunner.ts',
-			],
 			thresholds: {
-				lines: 95,
-				functions: 95,
-				branches: 90,
-				statements: 95,
+				// These thresholds cover every production module, including the
+				// Obsidian UI and provider integrations. The previous 95% gate only
+				// measured a hand-picked subset and overstated project coverage.
+				lines: 65,
+				functions: 60,
+				branches: 55,
+				statements: 65,
 			},
 		},
 		alias: {

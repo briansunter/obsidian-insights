@@ -1,6 +1,7 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { TFile, type App } from 'obsidian';
+import { createAbortError } from '../../util/abort';
 import { stripSubpath } from './linkUtils';
 
 interface LinkLike {
@@ -9,7 +10,7 @@ interface LinkLike {
 	position?: { start: { line: number; col: number }; end: { line: number; col: number } };
 }
 
-export function listOutgoingLinks(app: App) {
+export function listOutgoingLinks(app: App, signal?: AbortSignal) {
 	return tool({
 		description:
 			'List wikilinks and embeds the note at `path` makes to other vault notes. Reveals what the user has already cross-referenced from this note. Includes unresolved links (notes that don\'t exist yet but were intended).',
@@ -17,6 +18,8 @@ export function listOutgoingLinks(app: App) {
 			path: z.string().describe('vault-relative markdown path'),
 		}),
 		execute: async ({ path }) => {
+			// Pre-abort: a cancelled run must not scan the note's links at all.
+			if (signal?.aborted) throw createAbortError(signal);
 			const file = app.vault.getAbstractFileByPath(path);
 			if (!(file instanceof TFile)) {
 				return { ok: false, error: `Not a file: ${path}` };

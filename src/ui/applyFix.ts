@@ -1,6 +1,7 @@
 import { MarkdownView, Notice, TFile, type App } from 'obsidian';
 import type { InsightFix } from '../types';
 import { clamp, findExactInLines, findFuzzyInLines } from '../util/anchors';
+import { findMarkdownViewForPath } from './markdownView';
 
 export type ApplyResult = { ok: true } | { ok: false; reason: string };
 
@@ -10,6 +11,7 @@ export interface ApplyFixOptions {
 	anchorText?: string;
 	anchorRange?: { from: number; to: number };
 	strictAnchor?: boolean;
+	signal?: AbortSignal;
 }
 
 export function applyFix(
@@ -18,7 +20,10 @@ export function applyFix(
 	fix: InsightFix,
 	opts: ApplyFixOptions = {},
 ): Promise<ApplyResult> {
-	const task = queue.then(() => doApplyFix(app, notePath, fix, opts));
+	const task = queue.then(() => {
+		if (opts.signal?.aborted) return cancelledResult();
+		return doApplyFix(app, notePath, fix, opts);
+	});
 	queue = task.catch(() => undefined);
 	return task;
 }
@@ -29,15 +34,26 @@ async function doApplyFix(
 	fix: InsightFix,
 	opts: ApplyFixOptions,
 ): Promise<ApplyResult> {
+	if (opts.signal?.aborted) return cancelledResult();
 	const file = app.vault.getAbstractFileByPath(notePath);
 	if (!(file instanceof TFile)) {
 		return { ok: false, reason: `Note not found: ${notePath}` };
 	}
 
-	let view = findMarkdownView(app, notePath);
+	let view = findMarkdownViewForPath(app, notePath);
 	if (!view) {
 		await app.workspace.openLinkText(notePath, '', false);
-		view = findMarkdownView(app, notePath) ?? app.workspace.getActiveViewOfType(MarkdownView);
+		if (opts.signal?.aborted) return cancelledResult();
+		view = findMarkdownViewForPath(app, notePath);
+		// Last resort: the active view, but only when it is actually the requested
+		// note — never an arbitrary MarkdownView, which could be a different file
+		// Obsidian left focused after the open failed or opened the wrong thing.
+		if (!view) {
+			const active = app.workspace.getActiveViewOfType(MarkdownView);
+			if (active && active.file?.path === notePath) {
+				view = active;
+			}
+		}
 	} else {
 		await app.workspace.revealLeaf(view.leaf);
 	}
@@ -46,9 +62,11 @@ async function doApplyFix(
 		return { ok: false, reason: 'Could not open the note for editing' };
 	}
 
+	if (opts.signal?.aborted) return cancelledResult();
 	const state = view.getState();
 	if (state && state.mode === 'preview') {
 		await view.setState({ ...state, mode: 'source' }, { history: false });
+		if (opts.signal?.aborted) return cancelledResult();
 	}
 
 	const editor = view.editor;
@@ -77,6 +95,7 @@ async function doApplyFix(
 	const range = wholeLineRange(editor, from, to, fix.newText.length === 0);
 	const replacement = withTrailingLineBreak(fix.newText, range.endsBeforeNextLine);
 
+	if (opts.signal?.aborted) return cancelledResult();
 	editor.replaceRange(replacement, range.from, range.to);
 
 	const cursorLine = clamp(
@@ -95,6 +114,10 @@ async function doApplyFix(
 
 	new Notice('Insight applied. Cmd+Z to undo.', 3000);
 	return { ok: true };
+}
+
+function cancelledResult(): ApplyResult {
+	return { ok: false, reason: 'Fix cancelled.' };
 }
 
 interface EditorLike {
@@ -157,15 +180,4 @@ function locateAnchor(
 	if (exact) return exact;
 	if (strict) return null;
 	return findFuzzyInLines(lines, anchorText, preferLine, 0.4);
-}
-
-function findMarkdownView(app: App, path: string): MarkdownView | null {
-	let found: MarkdownView | null = null;
-	app.workspace.iterateAllLeaves((leaf) => {
-		if (found) return;
-		if (leaf.view instanceof MarkdownView && leaf.view.file?.path === path) {
-			found = leaf.view;
-		}
-	});
-	return found;
 }

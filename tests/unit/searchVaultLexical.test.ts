@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { searchVaultLexical, type LexicalToolDeps } from '../../src/agent/tools/searchVaultLexical';
 
 interface MockFile {
@@ -12,7 +12,7 @@ interface MockFile {
 	frontmatterTags?: string[];
 }
 
-function buildDeps(files: MockFile[], opts: { maxFiles?: number; maxFileSizeKb?: number } = {}): LexicalToolDeps {
+function buildDeps(files: MockFile[], opts: { maxFiles?: number; maxFileSizeKb?: number; signal?: AbortSignal } = {}): LexicalToolDeps {
 	const mockFiles = files.map((f) => ({
 		path: f.path,
 		basename: f.path.split('/').pop()!.replace(/\.[^.]+$/, ''),
@@ -48,6 +48,7 @@ function buildDeps(files: MockFile[], opts: { maxFiles?: number; maxFileSizeKb?:
 		app,
 		maxFiles: opts.maxFiles ?? 100,
 		maxFileSizeKb: opts.maxFileSizeKb ?? 500,
+		...(opts.signal ? { signal: opts.signal } : {}),
 	};
 }
 
@@ -239,5 +240,76 @@ describe('searchVaultLexical', () => {
 		// Only the first 3 files are scanned
 		const result = await execSearch(deps, 'typescript');
 		expect(result.hits.length).toBeLessThanOrEqual(3);
+	});
+});
+
+describe('searchVaultLexical cancellation', () => {
+	it('rejects with an AbortError when already aborted, without reading any files', async () => {
+		const controller = new AbortController();
+		controller.abort();
+
+		const getMarkdownFiles = vi.fn(() => []);
+		const cachedRead = vi.fn(async () => '');
+		const app = {
+			vault: { getMarkdownFiles, cachedRead },
+			metadataCache: { getFileCache: () => null },
+		} as unknown as LexicalToolDeps['app'];
+		const deps: LexicalToolDeps = { app, maxFiles: 100, maxFileSizeKb: 500, signal: controller.signal };
+
+		await expect(execSearch(deps, 'typescript')).rejects.toMatchObject({ name: 'AbortError' });
+		// Pre-abort must short-circuit before enumerating or reading the vault.
+		expect(getMarkdownFiles).not.toHaveBeenCalled();
+		expect(cachedRead).not.toHaveBeenCalled();
+	});
+
+	it('stops reading files when aborted between reads', async () => {
+		const controller = new AbortController();
+		const contents: Record<string, string> = {
+			'a.md': 'typescript content here',
+			'b.md': 'typescript more content',
+			'c.md': 'typescript even more',
+		};
+		const mockFiles = ['a.md', 'b.md', 'c.md'].map((p) => ({
+			path: p,
+			basename: p.replace(/\.md$/, ''),
+			stat: { size: contents[p]!.length, mtime: 1 },
+		}));
+		let reads = 0;
+		const cachedRead = vi.fn(async (file: { path: string }) => {
+			reads++;
+			// Abort once the first file read completes; the scan must not reach b/c.
+			if (reads === 1) controller.abort();
+			return contents[file.path]!;
+		});
+		const app = {
+			vault: { getMarkdownFiles: () => mockFiles, cachedRead },
+			metadataCache: { getFileCache: () => null },
+		} as unknown as LexicalToolDeps['app'];
+		const deps: LexicalToolDeps = { app, maxFiles: 100, maxFileSizeKb: 500, signal: controller.signal };
+
+		await expect(execSearch(deps, 'typescript')).rejects.toMatchObject({ name: 'AbortError' });
+		// Read the first file, then stopped — b and c were never read.
+		expect(reads).toBe(1);
+		expect(cachedRead).toHaveBeenCalledTimes(1);
+	});
+
+	it('reads all matching files and returns hits when no signal is supplied', async () => {
+		const contents: Record<string, string> = { 'a.md': 'typescript one', 'b.md': 'typescript two' };
+		const mockFiles = ['a.md', 'b.md'].map((p) => ({
+			path: p,
+			basename: p.replace(/\.md$/, ''),
+			stat: { size: contents[p]!.length, mtime: 1 },
+		}));
+		const cachedRead = vi.fn(async (file: { path: string }) => contents[file.path]!);
+		const app = {
+			vault: { getMarkdownFiles: () => mockFiles, cachedRead },
+			metadataCache: { getFileCache: () => null },
+		} as unknown as LexicalToolDeps['app'];
+		const deps: LexicalToolDeps = { app, maxFiles: 100, maxFileSizeKb: 500 };
+
+		const result = await execSearch(deps, 'typescript');
+		expect(result.ok).toBe(true);
+		expect(result.hits).toHaveLength(2);
+		expect(cachedRead).toHaveBeenCalledTimes(2);
 	});
 });

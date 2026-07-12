@@ -1,5 +1,6 @@
 import * as http from 'http';
 import * as https from 'https';
+import { createAbortError } from './abort';
 
 const STRIP_REQ_HEADERS = new Set([
 	'origin',
@@ -15,26 +16,30 @@ const STRIP_REQ_HEADERS = new Set([
 
 const DEFAULT_USER_AGENT = 'obsidian-insights/0.1';
 
-function collectHeaders(init: RequestInit | undefined): Record<string, string> {
+function collectHeaders(source: HeadersInit | undefined): Record<string, string> {
 	const out: Record<string, string> = {};
-	if (!init?.headers) return out;
-	const h = init.headers;
+	if (!source) return out;
 	const visit = (key: string, value: string) => {
 		const lower = key.toLowerCase();
 		if (STRIP_REQ_HEADERS.has(lower)) return;
-		out[key] = value;
+		// Normalize to lowercase so merging two sources (Request + init) can't
+		// produce duplicate headers that differ only by casing.
+		out[lower] = value;
 	};
-	if (typeof Headers !== 'undefined' && h instanceof Headers) {
-		h.forEach((value, key) => visit(key, value));
-	} else if (Array.isArray(h)) {
-		for (const [k, v] of h) visit(k, String(v));
+	if (typeof Headers !== 'undefined' && source instanceof Headers) {
+		source.forEach((value, key) => visit(key, value));
+	} else if (Array.isArray(source)) {
+		for (const [k, v] of source) visit(k, String(v));
 	} else {
-		for (const [k, v] of Object.entries(h as Record<string, string>)) visit(k, String(v));
+		for (const [k, v] of Object.entries(source as Record<string, string>)) visit(k, String(v));
 	}
 	return out;
 }
 
-async function bodyToBuffer(body: BodyInit | null | undefined): Promise<Buffer | null> {
+async function bodyToBuffer(
+	body: BodyInit | null | undefined,
+	signal?: AbortSignal,
+): Promise<Buffer | null> {
 	if (body == null) return null;
 	if (typeof body === 'string') return Buffer.from(body);
 	if (body instanceof ArrayBuffer) return Buffer.from(body);
@@ -44,18 +49,52 @@ async function bodyToBuffer(body: BodyInit | null | undefined): Promise<Buffer |
 	}
 	if (typeof ReadableStream !== 'undefined' && body instanceof ReadableStream) {
 		const reader = (body as ReadableStream<Uint8Array>).getReader();
+		// Buffering is cancellation-aware: if the effective signal aborts while we
+		// drain the request body, cancel the reader so its underlying source stops
+		// producing and reject with AbortError before nodeFetch creates the HTTP
+		// request. The listener is removed on every terminal path in `finally`.
+		const sig = signal;
+		let rejectOnAbort: ((err: Error) => void) | null = null;
+		const aborted = new Promise<never>((_, reject) => {
+			rejectOnAbort = reject;
+		});
+		const onAbort = (): void => {
+			// Cancel the reader to stop the source; swallow its returned promise so a
+			// rejecting source cancel can never surface as an unhandled rejection
+			// once we have already decided to abort.
+			void reader.cancel().then(
+				() => {},
+				() => {},
+			);
+			if (sig) rejectOnAbort?.(createAbortError(sig));
+		};
+		if (sig) sig.addEventListener('abort', onAbort);
 		const chunks: Uint8Array[] = [];
-		for (;;) {
-			const result = await reader.read();
-			if (result.done) break;
-			if (result.value) chunks.push(result.value);
+		try {
+			for (;;) {
+				// Race each read against the abort. Promise.race attaches its own
+				// handlers to the read promise, so a read that settles after abort
+				// (the reader was cancelled) is never an unhandled rejection.
+				const result = await Promise.race([reader.read(), aborted]);
+				if (result.done) break;
+				if (result.value) chunks.push(result.value);
+			}
+			return Buffer.concat(
+				chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)),
+			);
+		} finally {
+			if (sig) sig.removeEventListener('abort', onAbort);
 		}
-		return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)));
 	}
 	return Buffer.from(JSON.stringify(body));
 }
 
 export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = (input, init) => {
+	// When input is a Request, its method/headers/body/signal form the base and
+	// explicit RequestInit values override them (standard fetch semantics).
+	const inputRequest =
+		typeof input !== 'string' && !(input instanceof URL) ? input : null;
+
 	const urlString =
 		typeof input === 'string'
 			? input
@@ -65,7 +104,11 @@ export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promis
 	const url = new URL(urlString);
 	const lib = url.protocol === 'http:' ? http : https;
 
-	const headers = collectHeaders(init);
+	// Request headers are the base; init headers override (spread order: later wins).
+	const headers: Record<string, string> = {
+		...collectHeaders(inputRequest?.headers),
+		...collectHeaders(init?.headers),
+	};
 	if (!Object.keys(headers).some((k) => k.toLowerCase() === 'user-agent')) {
 		headers['user-agent'] = DEFAULT_USER_AGENT;
 	}
@@ -73,13 +116,71 @@ export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promis
 		headers['accept'] = '*/*';
 	}
 
+	const method = init?.method ?? inputRequest?.method ?? 'GET';
+	const hasInitBody = init !== undefined && Object.prototype.hasOwnProperty.call(init, 'body');
+	const bodySource: BodyInit | null = hasInitBody ? (init?.body ?? null) : (inputRequest?.body ?? null);
+	const hasInitSignal = init !== undefined && Object.prototype.hasOwnProperty.call(init, 'signal');
+	const signal = hasInitSignal ? (init?.signal ?? undefined) : inputRequest?.signal;
+
 	return new Promise<Response>((resolve, reject) => {
-		void bodyToBuffer(init?.body ?? null).then((bodyBuf) => {
+		// Already aborted before buffering: reject with the standard AbortError so
+		// we never buffer the body and never create the HTTP request.
+		if (signal?.aborted) {
+			reject(createAbortError(signal));
+			return;
+		}
+		void bodyToBuffer(bodySource, signal).then((bodyBuf) => {
 			if (bodyBuf && !Object.keys(headers).some((k) => k.toLowerCase() === 'content-length')) {
 				headers['content-length'] = String(bodyBuf.byteLength);
 			}
 
-			const method = init?.method ?? 'GET';
+			// The body is now fully buffered. A non-interruptible async body (e.g.
+			// a Blob) cannot be cancelled mid-read, so re-check the signal after the
+			// await and reject before creating the request if it aborted during
+			// buffering. (Interruptible ReadableStream bodies already rejected
+			// inside bodyToBuffer and never reach here.)
+			if (signal?.aborted) {
+				reject(createAbortError(signal));
+				return;
+			}
+
+			// Cancellation lifecycle. A single abort listener spans both phases of
+			// the request: before the response headers arrive (abort rejects the
+			// fetch promise and destroys the outgoing request) and after they arrive
+			// (abort tears down the body stream and surfaces an AbortError to body
+			// readers). It is removed on every terminal path — request error, body
+			// end, body error, body cancellation, and the abort itself — so it can
+			// never leak past the request it guards.
+			let res: http.IncomingMessage | null = null;
+			let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+			let cleaned = false;
+
+			const cleanup = (): void => {
+				if (cleaned) return;
+				cleaned = true;
+				if (signal) signal.removeEventListener('abort', onAbort);
+			};
+
+			const onAbort = (): void => {
+				// Unreachable when no signal is present — the listener is registered
+				// only inside the `if (signal)` branch below.
+				if (!signal) return;
+				const err = createAbortError(signal);
+				if (streamController) {
+					// Headers already arrived and the fetch promise resolved. A late
+					// abort must destroy the incoming response and reject any pending
+					// body read with an AbortError rather than the socket error that
+					// destroy() would otherwise surface.
+					res?.destroy();
+					streamController.error(err);
+				} else {
+					// Still waiting on headers: reject the fetch promise and destroy the
+					// outgoing request so its socket is released immediately.
+					req.destroy();
+					reject(err);
+				}
+				cleanup();
+			};
 
 			const req = lib.request(
 				{
@@ -90,37 +191,42 @@ export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promis
 					path: url.pathname + url.search,
 					headers,
 				},
-				(res) => {
+				(incoming) => {
+					res = incoming;
 					const responseHeaders = new Headers();
-					for (const [k, v] of Object.entries(res.headers)) {
+					for (const [k, v] of Object.entries(incoming.headers)) {
 						if (Array.isArray(v)) responseHeaders.set(k, v.join(', '));
 						else if (typeof v === 'string') responseHeaders.set(k, v);
 					}
 
 					const stream = new ReadableStream<Uint8Array>({
 						start(controller) {
-							res.on('data', (chunk: Buffer) => {
+							streamController = controller;
+							incoming.on('data', (chunk: Buffer) => {
 								controller.enqueue(
 									new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
 								);
 							});
-							res.on('end', () => {
+							incoming.on('end', () => {
 								controller.close();
+								cleanup();
 							});
-							res.on('error', (err) => {
+							incoming.on('error', (err) => {
 								console.error('[insights:fetch] ← stream error:', err);
 								controller.error(err);
+								cleanup();
 							});
 						},
 						cancel() {
-							res.destroy();
+							incoming.destroy();
+							cleanup();
 						},
 					});
 
 					resolve(
 						new Response(stream, {
-							status: res.statusCode ?? 200,
-							statusText: res.statusMessage ?? '',
+							status: incoming.statusCode ?? 200,
+							statusText: incoming.statusMessage ?? '',
 							headers: responseHeaders,
 						}),
 					);
@@ -130,24 +236,17 @@ export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promis
 			req.on('error', (err) => {
 				// Swallow the destroy error when an abort already rejected the promise.
 				if ((err as NodeJS.ErrnoException).code === 'ERR_STREAM_DESTROYED') return;
+				cleanup();
 				reject(err);
 			});
 
-			const signal = init?.signal;
 			if (signal) {
 				if (signal.aborted) {
 					req.destroy();
-					reject(new DOMException('Aborted', 'AbortError'));
+					reject(createAbortError(signal));
 					return;
 				}
-				signal.addEventListener(
-					'abort',
-					() => {
-						req.destroy();
-						reject(new DOMException('Aborted', 'AbortError'));
-					},
-					{ once: true },
-				);
+				signal.addEventListener('abort', onAbort);
 			}
 
 			if (bodyBuf) req.end(bodyBuf);

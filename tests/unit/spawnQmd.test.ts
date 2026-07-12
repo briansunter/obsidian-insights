@@ -12,19 +12,23 @@ import { spawn } from 'child_process';
 
 const mockSpawn = vi.mocked(spawn);
 
+type MockChildProcess = ChildProcess & { killMock: ReturnType<typeof vi.fn> };
+
 function createMockProcess(opts: {
 	stdout?: string;
 	stderr?: string;
 	exitCode?: number;
 	errorCode?: string;
 	delay?: number;
-}): ChildProcess {
+}): MockChildProcess {
+	const killMock = vi.fn();
 	const proc = {
 		stdout: new EventEmitter(),
 		stderr: new EventEmitter(),
 		on: vi.fn(),
-		kill: vi.fn(),
-	} as unknown as ChildProcess;
+		kill: killMock,
+		killMock,
+	} as unknown as MockChildProcess;
 
 	// eslint-disable-next-line @typescript-eslint/unbound-method
 	const _on = vi.mocked(proc.on);
@@ -273,5 +277,65 @@ describe('qmdQuery', () => {
 			expect.arrayContaining(['--limit', '7']),
 			expect.any(Object),
 		);
+	});
+});
+
+describe('qmdQuery cancellation', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	afterEach(() => {
+		vi.clearAllTimers();
+	});
+
+	it('rejects with an AbortError and never spawns when pre-aborted', async () => {
+		const proc = createMockProcess({ stdout: '[]' });
+		mockSpawn.mockReturnValue(proc);
+
+		const controller = new AbortController();
+		controller.abort();
+
+		await expect(
+			qmdQuery({ query: 'x', limit: 5, vaultPath: '/vault', signal: controller.signal }),
+		).rejects.toMatchObject({ name: 'AbortError' });
+
+		// Pre-abort must short-circuit before spawning qmd (or the discovery shell).
+		expect(mockSpawn).not.toHaveBeenCalled();
+		expect(proc.killMock).not.toHaveBeenCalled();
+	});
+
+	it('rejects with an AbortError, kills the child, and clears its timeout when aborted mid-process', async () => {
+		// A process that will not close on its own during the test.
+		const proc = createMockProcess({ stdout: '[]', delay: 10000 });
+		mockSpawn.mockReturnValue(proc);
+
+		const controller = new AbortController();
+		const promise = qmdQuery({
+			query: 'x',
+			limit: 5,
+			vaultPath: '/vault',
+			signal: controller.signal,
+		});
+
+		// Let qmdQuery advance past its awaits (PATH discovery + the abort
+		// re-check) so it has spawned and registered its abort listener, then
+		// abort mid-process.
+		await new Promise((r) => setTimeout(r, 0));
+		controller.abort();
+
+		await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+		// It reached the mid-process path (spawned) and killed the child on abort.
+		expect(mockSpawn).toHaveBeenCalled();
+		expect(proc.killMock).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not abort a successful run when no signal is supplied', async () => {
+		const proc = createMockProcess({ stdout: JSON.stringify([{ path: 'a.md' }]) });
+		mockSpawn.mockReturnValue(proc);
+
+		const hits = await qmdQuery({ query: 'x', limit: 5, vaultPath: '/vault' });
+		expect(hits).toHaveLength(1);
+		expect(proc.killMock).not.toHaveBeenCalled();
 	});
 });

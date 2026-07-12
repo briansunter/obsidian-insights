@@ -1,0 +1,59 @@
+import { describe, it, expect, vi } from 'vitest';
+import { App, MarkdownView, TFile } from 'obsidian';
+import { applyFix } from '../../src/ui/applyFix';
+
+const fix = { from: 1, to: 1, newText: 'replacement' };
+
+describe('applyFix cancellation', () => {
+	it('does not edit when the signal is already aborted', async () => {
+		const app = new App();
+		const vault = app.vault as unknown as { setFile(path: string, content: string): TFile };
+		const workspace = app.workspace as unknown as { setActiveView(view: MarkdownView): void };
+		const file = vault.setFile('note.md', 'original');
+		const view = new MarkdownView();
+		view.file = file;
+		const replaceRange = vi.spyOn(view.editor, 'replaceRange');
+		workspace.setActiveView(view);
+
+		const controller = new AbortController();
+		controller.abort();
+		const result = await applyFix(app, 'note.md', fix, { signal: controller.signal });
+
+		expect(result).toEqual({ ok: false, reason: 'Fix cancelled.' });
+		expect(replaceRange).not.toHaveBeenCalled();
+	});
+
+	it('skips a queued edit when its signal aborts before the queue turn', async () => {
+		const app = new App();
+		const vault = app.vault as unknown as { setFile(path: string, content: string): TFile };
+		const workspace = app.workspace as unknown as { setActiveView(view: MarkdownView): void };
+		const file = vault.setFile('note.md', 'original');
+		const view = new MarkdownView();
+		view.file = file;
+		workspace.setActiveView(view);
+
+		let releaseState: (() => void) | undefined;
+		Object.assign(view, {
+			getState: () => ({ mode: 'preview' }),
+			setState: () => new Promise<void>((resolve) => { releaseState = resolve; }),
+		});
+		Object.assign(view.editor, {
+			lineCount: () => 1,
+			getLine: () => 'original',
+			setCursor: vi.fn(),
+			scrollIntoView: vi.fn(),
+		});
+		const replaceRange = vi.spyOn(view.editor, 'replaceRange');
+		const first = applyFix(app, 'note.md', fix);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		const controller = new AbortController();
+		const second = applyFix(app, 'note.md', fix, { signal: controller.signal });
+		controller.abort();
+		releaseState?.();
+
+		expect(await first).toEqual({ ok: true });
+		expect(await second).toEqual({ ok: false, reason: 'Fix cancelled.' });
+		expect(replaceRange).toHaveBeenCalledTimes(1);
+	});
+});

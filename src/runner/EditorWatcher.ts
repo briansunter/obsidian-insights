@@ -16,6 +16,7 @@ export class EditorWatcher {
 	private lastContent: string | null = null;
 	private lastNotePath: string | null = null;
 	private disposers: Array<() => void> = [];
+	private started = false;
 
 	constructor(deps: EditorWatcherDeps) {
 		this.deps = deps;
@@ -23,15 +24,26 @@ export class EditorWatcher {
 	}
 
 	start(): void {
+		// Idempotent: a repeated start() must not stack duplicate workspace
+		// listeners, which would double-fire every edit / leaf-change trigger.
+		if (this.started) return;
+		this.started = true;
 		const workspace = this.deps.app.workspace;
 		this.bindEditor(workspace);
 		this.bindLeaf(workspace);
 	}
 
 	stop(): void {
+		// Cancel any pending edit debounce and detach both workspace listeners.
 		this.debounced.cancel();
 		this.disposers.forEach((d) => d());
 		this.disposers = [];
+		// Reset the note baseline so a subsequent start() treats the current
+		// note as fresh instead of suppressing it as a duplicate leaf change.
+		this.lastNotePath = null;
+		this.lastHash = null;
+		this.lastContent = null;
+		this.started = false;
 	}
 
 	rebuildDebounce(): void {
@@ -76,7 +88,20 @@ export class EditorWatcher {
 		const ref = workspace.on('active-leaf-change', (leaf) => {
 			const view = leaf?.view instanceof MarkdownView ? leaf.view : null;
 			const path = view?.file?.path ?? null;
-			if (path === null) return;
+			if (path === null) {
+				// Non-Markdown leaf (sidebar, canvas, graph, or no leaf at all):
+				// drop the note baseline and any pending edit debounce so a later
+				// return to the *same* note is still reported as a leaf change.
+				// Without this, lastNotePath stays pinned to the previous note and
+				// the return trip (A -> non-Markdown -> A) is wrongly suppressed.
+				// Do not trigger here — sidebar/non-note focus must not start a run
+				// on its own; the reload happens when a Markdown note is reactivated.
+				this.lastNotePath = null;
+				this.lastHash = null;
+				this.lastContent = null;
+				this.debounced.cancel();
+				return;
+			}
 			if (path === this.lastNotePath) return;
 			this.lastNotePath = path;
 			this.lastHash = null;

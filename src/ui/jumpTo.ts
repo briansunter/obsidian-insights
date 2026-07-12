@@ -1,17 +1,6 @@
 import { MarkdownView, TFile, type App } from 'obsidian';
 import { clamp } from '../util/anchors';
-
-function findMarkdownLeafForPath(app: App, path: string): MarkdownView | null {
-	let found: MarkdownView | null = null;
-	app.workspace.iterateAllLeaves((leaf) => {
-		if (found) return;
-		const v = leaf.view;
-		if (v instanceof MarkdownView && v.file?.path === path) {
-			found = v;
-		}
-	});
-	return found;
-}
+import { findMarkdownViewForPath } from './markdownView';
 
 async function ensureSourceMode(view: MarkdownView): Promise<void> {
 	const state = view.getState();
@@ -40,7 +29,7 @@ export async function jumpToPath(
 	fromOneIndexed: number,
 	toOneIndexed: number,
 ): Promise<void> {
-	let view = findMarkdownLeafForPath(app, path);
+	let view = findMarkdownViewForPath(app, path);
 
 	if (view) {
 		await app.workspace.revealLeaf(view.leaf);
@@ -52,7 +41,11 @@ export async function jumpToPath(
 			view = leaf.view instanceof MarkdownView ? leaf.view : null;
 		} else {
 			await app.workspace.openLinkText(path, '', false);
-			view = app.workspace.getActiveViewOfType(MarkdownView);
+			// Only accept the active view when it is actually the requested note —
+			// never an arbitrary MarkdownView, which could be a different file left
+			// focused after the open failed or opened the wrong thing.
+			const active = app.workspace.getActiveViewOfType(MarkdownView);
+			view = active && active.file?.path === path ? active : null;
 		}
 	}
 
