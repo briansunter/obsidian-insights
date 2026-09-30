@@ -29,20 +29,20 @@ No hidden telemetry is collected by this plugin. QMD search, when enabled, runs 
 Install dependencies:
 
 ```bash
-npm install
+bun install --frozen-lockfile
 ```
 
 Run the development watcher:
 
 ```bash
-npm run dev
+bun run dev
 ```
 
 Run type-checking, linting, and a production bundle:
 
 ```bash
-npm run build
-npm run lint
+bun run build
+bun run lint
 ```
 
 ## Manual Installation
