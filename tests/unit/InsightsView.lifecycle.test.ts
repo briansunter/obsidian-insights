@@ -5,78 +5,12 @@ import { InsightsStore } from '../../src/runner/InsightsStore';
 import { DEFAULT_SETTINGS, type InsightsSettings } from '../../src/settings';
 import type { Insight } from '../../src/types';
 
-// Obsidian augments HTMLElement with createDiv/createEl/createSpan/empty/setText/
-// addClass/removeClass/toggleClass/hasClass/setAttr. jsdom elements don't have
-// these, so install them (mirroring tests/__mocks__/obsidian.ts) letting
-// InsightsView render into a real DOM tree the tests can query.
-function addObsidianMethods(el: HTMLElement): void {
-	const proto = el as unknown as Record<string, unknown>;
-	proto['createDiv'] = (opts?: { cls?: string | string[]; text?: string }): HTMLElement => {
-		const child = document.createElement('div');
-		addObsidianMethods(child);
-		applyOpts(child, opts);
-		el.appendChild(child);
-		return child;
-	};
-	proto['createEl'] = (
-		tag: string,
-		opts?: { cls?: string | string[]; text?: string; attr?: Record<string, string> },
-	): HTMLElement => {
-		const child = document.createElement(tag as keyof HTMLElementTagNameMap);
-		addObsidianMethods(child);
-		applyOpts(child, opts);
-		if (opts?.attr) {
-			for (const [k, v] of Object.entries(opts.attr)) child.setAttribute(k, String(v));
-		}
-		el.appendChild(child);
-		return child;
-	};
-	proto['createSpan'] = (opts?: { cls?: string | string[]; text?: string }): HTMLElement =>
-		(proto['createEl'] as (
-			tag: string,
-			opts?: { cls?: string | string[]; text?: string },
-		) => HTMLElement)('span', opts);
-	proto['empty'] = (): void => {
-		while (el.firstChild) el.removeChild(el.firstChild);
-	};
-	proto['setText'] = (text: string): void => {
-		el.textContent = text;
-	};
-	proto['setAttr'] = (name: string, value: string | number | boolean | null): void => {
-		if (value === null) el.removeAttribute(name);
-		else el.setAttribute(name, String(value));
-	};
-	proto['addClass'] = (cls: string): void => {
-		el.classList.add(cls);
-	};
-	proto['removeClass'] = (cls: string): void => {
-		el.classList.remove(cls);
-	};
-	proto['hasClass'] = (cls: string): boolean => el.classList.contains(cls);
-	proto['toggleClass'] = (cls: string, value: boolean): void => {
-		el.classList.toggle(cls, value);
-	};
-}
-
-function applyOpts(el: HTMLElement, opts?: { cls?: string | string[]; text?: string }): void {
-	if (!opts) return;
-	if (opts.cls) {
-		const classes = typeof opts.cls === 'string' ? opts.cls.split(' ') : opts.cls;
-		for (const cls of classes) el.classList.add(cls);
-	}
-	if (opts.text) el.textContent = opts.text;
-}
+import { makeElement } from '../helpers/obsidianDom';
 
 function makeSettings(overrides: Partial<InsightsSettings> = {}): InsightsSettings {
 	return { ...DEFAULT_SETTINGS, ...overrides };
 }
 
-/**
- * Build an InsightsView whose containerEl has a content root at children[1]
- * (the index Obsidian's real ItemView uses). The mock ItemView ships an empty
- * container, so we install that structure ourselves; onOpen empties and renders
- * into children[1].
- */
 function makeView(
 	store: InsightsStore,
 	settings: InsightsSettings,
@@ -91,18 +25,12 @@ function makeView(
 		saveSettings,
 	};
 	const view = new InsightsView({} as never, deps);
-	const container = document.createElement('div');
-	addObsidianMethods(container);
-	container.createDiv(); // children[0] — unused placeholder, mirrors Obsidian's structure
-	container.createDiv(); // children[1] — content root onOpen renders into
-	view.containerEl = container;
+	view.contentEl = makeElement();
 	return view;
 }
 
 function rootOf(view: InsightsView): HTMLElement {
-	const root = view.containerEl.children[1];
-	if (!root) throw new Error('test setup: content root missing from containerEl');
-	return root as HTMLElement;
+	return view.contentEl;
 }
 
 function makeInsight(overrides: Partial<Insight> = {}): Insight {
@@ -202,15 +130,9 @@ describe('InsightsView open/close lifecycle — body render cache', () => {
 
 		await view.onOpen();
 
-		const bodyEl = root.querySelector('.insights-body');
-		if (!bodyEl) throw new Error('test setup: .insights-body missing');
-		const emptySpy = vi.spyOn(bodyEl as unknown as { empty: () => void }, 'empty');
-
+		const empty = root.querySelector('.insights-empty');
 		store.pushThinkingStep({ kind: 'text', text: 'a reasoning step', at: 1 });
-
-		// renderBody starts with this.bodyEl.empty(); if it ran, the spy fires.
-		expect(emptySpy).not.toHaveBeenCalled();
-		expect(root.querySelector('.insights-empty')).not.toBeNull();
+		expect(root.querySelector('.insights-empty')).toBe(empty);
 
 		await view.onClose();
 	});
@@ -227,14 +149,9 @@ describe('InsightsView open/close lifecycle — body render cache', () => {
 		await view.onClose();
 		await view.onOpen();
 
-		const bodyEl = root.querySelector('.insights-body');
-		if (!bodyEl) throw new Error('test setup: .insights-body missing');
-		const emptySpy = vi.spyOn(bodyEl as unknown as { empty: () => void }, 'empty');
-
+		const empty = root.querySelector('.insights-empty');
 		store.pushThinkingStep({ kind: 'text', text: 'a reasoning step', at: 1 });
-
-		expect(emptySpy).not.toHaveBeenCalled();
-		expect(root.querySelector('.insights-empty')).not.toBeNull();
+		expect(root.querySelector('.insights-empty')).toBe(empty);
 
 		await view.onClose();
 	});
@@ -254,6 +171,41 @@ describe('InsightsView open/close lifecycle — body render cache', () => {
 
 		expect(saveSettings).toHaveBeenCalledTimes(1);
 		expect(settings.paused).toBe(false);
+		await view.onClose();
+	});
+
+	it('keeps fix guidance while highlight flags expire and other cards are dismissed', async () => {
+		const store = new InsightsStore();
+		store.replaceInsights([makeInsight({ isNew: true }), makeInsight({ id: 'other' })], 'draft.md', 'model', 'full');
+		const view = makeView(store, makeSettings());
+		await view.onOpen();
+		const root = rootOf(view);
+		const card = root.querySelector<HTMLElement>('.insights-card')!;
+		card.querySelector<HTMLButtonElement>('.insights-card__fix-caret')!.click();
+		const input = card.querySelector('textarea')!;
+		input.value = 'Keep the tone';
+		vi.advanceTimersByTime(2000);
+		store.dismissInsight('other');
+		expect(root.querySelector('.insights-card')).toBe(card);
+		expect(card.classList.contains('is-new')).toBe(false);
+		expect(card.querySelector('textarea')?.value).toBe('Keep the tone');
+		expect(card.querySelector('.insights-card__fix-caret')?.getAttribute('aria-expanded')).toBe('true');
+		await view.onClose();
+	});
+
+	it('recovers all filtered results with the empty-state action', async () => {
+		const store = new InsightsStore();
+		store.replaceInsights([makeInsight()], 'draft.md', 'model', 'full');
+		const view = makeView(store, makeSettings());
+		await view.onOpen();
+		const root = rootOf(view);
+		const filter = root.querySelector<HTMLButtonElement>('.insights-chips [data-category="improvement"]')!;
+		filter.click();
+		expect(filter.getAttribute('aria-pressed')).toBe('false');
+		expect(root.querySelector('.insights-card')).toBeNull();
+		root.querySelector<HTMLButtonElement>('.insights-empty button')!.click();
+		expect(root.querySelector('.insights-card')).not.toBeNull();
+		expect(filter.getAttribute('aria-pressed')).toBe('true');
 		await view.onClose();
 	});
 });

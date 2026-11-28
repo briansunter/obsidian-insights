@@ -374,4 +374,12 @@ describe('commitRevise current-note fix hardening', () => {
 		expect(ok).toBe(true);
 		expect(insightById(store).get('vf')!.fix).toEqual(farOutOfActiveBounds);
 	});
+	it('keeps distinct vault citations during revision when their anchor text is empty', () => {
+		const { app, store, runner } = makeRunner();
+		for (const path of ['one.md', 'two.md']) seedVaultFile(app, path);
+		const adds = [vaultInsight('first', 'one.md'), vaultInsight('second', 'two.md')];
+		commitRevise(runner, NOTE_TEXT, { drop: [], update: [], add: adds }, []);
+		expect(store.getState().insights.map((insight) => insight.id)).toEqual(['first', 'second']);
+	});
+
 });

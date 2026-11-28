@@ -19,6 +19,7 @@ export function readNote(app: App, signal?: AbortSignal) {
 			if (!(file instanceof TFile)) {
 				return { ok: false, error: `Not a file: ${path}` };
 			}
+			if (file.extension.toLowerCase() !== 'md') return { ok: false, error: 'Expected a Markdown note.' };
 			const content = await app.vault.cachedRead(file);
 			// cachedRead yields, so the run may have been cancelled while we waited —
 			// stop before slicing and returning content.

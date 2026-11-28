@@ -40,7 +40,7 @@ export function reanchor(
 			const trimmed = findTrimmedCandidates(lines, anchor, originalStart);
 			if (trimmed.length === 0) {
 				staleIds.add(insight.id);
-				return { ...insight, stale: true };
+				return { ...insight, fix: undefined, fixAnchorText: undefined, stale: true };
 			}
 			newFrom = trimmed[0]!;
 		}
@@ -52,10 +52,24 @@ export function reanchor(
 		const drift = driftScore(insight.originalAnchorText, currentSlice);
 		if (drift > opts.driftThreshold) driftedIds.add(insight.id);
 
+		const fix = insight.fix;
+		const delta = newFrom - originalStart;
+		let movedFix: Insight['fix'];
+		if (fix && exact) {
+			const from = fix.from + delta;
+			const to = fix.to + delta;
+			const insideAnchor = fix.from >= originalStart && fix.to <= insight.source.to;
+			if (insideAnchor || (from >= 1 && to <= lines.length && lines.slice(from - 1, to).join('\n') === insight.fixAnchorText)) {
+				movedFix = { ...fix, from, to };
+			}
+		}
+
 		resolved++;
 		return {
 			...insight,
 			source: { kind: 'current-note', from: newFrom, to: newTo },
+			fix: movedFix,
+			fixAnchorText: movedFix ? insight.fixAnchorText : undefined,
 			currentAnchorText: currentSlice,
 			anchorDriftScore: drift,
 			stale: false,

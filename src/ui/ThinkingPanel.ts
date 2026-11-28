@@ -5,26 +5,23 @@ export function renderThinkingPanel(
 	state: { steps: ThinkingStep[]; expanded: boolean; busy: boolean },
 	onToggle: () => void,
 ): void {
-	container.empty();
+	container.hidden = !state.busy && state.steps.length === 0;
+	if (container.hidden) {
+		container.empty();
+		return;
+	}
 	container.addClass('insights-thinking-panel');
-	if (state.expanded) container.addClass('is-expanded');
-	else container.removeClass('is-expanded');
-
-	const header = container.createDiv({ cls: 'insights-thinking-panel__header' });
-	header.addEventListener('click', () => onToggle());
-
-	const chevron = header.createSpan({ cls: 'insights-thinking-panel__chevron' });
-	chevron.setText(state.expanded ? '▼' : '▶');
-
-	const label = header.createSpan({ cls: 'insights-thinking-panel__label' });
-	const lastStep = state.steps[state.steps.length - 1];
-	label.setText(buildHeaderLabel(state.steps, state.busy, lastStep));
-
-	header.createSpan({
-		cls: 'insights-thinking-panel__count',
-		text: state.steps.length > 0 ? `${state.steps.length}` : '',
-	});
-
+	let header = container.querySelector<HTMLButtonElement>('.insights-thinking-panel__header');
+	if (!header) {
+		header = container.createEl('button', { cls: 'insights-thinking-panel__header' });
+		header.addEventListener('click', onToggle);
+		header.createSpan({ cls: 'insights-thinking-panel__chevron' });
+		header.createSpan({ cls: 'insights-thinking-panel__label' });
+	}
+	header.setAttribute('aria-expanded', String(state.expanded));
+	header.firstElementChild!.textContent = state.expanded ? '▾' : '▸';
+	header.lastElementChild!.textContent = buildHeaderLabel(state.steps, state.busy, state.steps[state.steps.length - 1]);
+	container.querySelector('.insights-thinking-panel__list')?.remove();
 	if (!state.expanded) return;
 
 	const list = container.createDiv({ cls: 'insights-thinking-panel__list' });
@@ -64,11 +61,12 @@ function buildHeaderLabel(steps: ThinkingStep[], busy: boolean, last?: ThinkingS
 	}
 	if (steps.length === 0) return 'Thinking';
 	const tools = steps.filter((s) => s.kind === 'tool-call').length;
+	const calls = `${tools} tool call${tools === 1 ? '' : 's'}`;
 	const ops = steps.find((s) => s.kind === 'ops');
 	if (ops && ops.kind === 'ops') {
-		return `Thinking · ${tools} tool calls · ${ops.add} added, ${ops.update} updated, ${ops.drop} dropped`;
+		return `Run activity · ${calls} · ${ops.add} added, ${ops.update} updated, ${ops.drop} dropped`;
 	}
-	return `Thinking · ${tools} tool calls`;
+	return `Run activity · ${calls}`;
 }
 
 function labelForMode(mode: string): string {
@@ -82,11 +80,10 @@ function labelForMode(mode: string): string {
 
 function renderStep(parent: HTMLElement, step: ThinkingStep): void {
 	const row = parent.createDiv({ cls: `insights-thinking-step kind-${step.kind}` });
-	const time = row.createSpan({
+	row.createSpan({
 		cls: 'insights-thinking-step__time',
 		text: formatTime(step.at),
 	});
-	void time;
 	const body = row.createDiv({ cls: 'insights-thinking-step__body' });
 
 	switch (step.kind) {

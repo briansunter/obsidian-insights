@@ -25,6 +25,8 @@ export interface Insight {
 	source: InsightSource;
 	confidence: number;
 	fix?: InsightFix;
+	/** Literal target lines captured alongside a current-note fix. */
+	fixAnchorText?: string;
 	originalAnchorText: string;
 	currentAnchorText: string;
 	anchorDriftScore: number;

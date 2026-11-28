@@ -12,7 +12,7 @@ export function renderProviderSettings(host: SettingsSectionHost): void {
 
 	new Setting(containerEl)
 		.setName('Provider')
-		.setDesc('Which LLM provider to call for insights.')
+		.setDesc('Changing the provider clears the previous API key and custom endpoint.')
 		.addDropdown((d) =>
 			d
 				.addOption('anthropic', 'Anthropic')
@@ -22,7 +22,10 @@ export function renderProviderSettings(host: SettingsSectionHost): void {
 				.setValue(plugin.settings.provider)
 				.onChange(async (value) => {
 					const provider = value as ProviderId;
+					if (provider === plugin.settings.provider) return;
 					plugin.settings.provider = provider;
+					plugin.settings.apiKey = '';
+					plugin.settings.baseUrl = '';
 					plugin.settings.model = PROVIDER_DEFAULT_MODELS[provider];
 					if (await persistSettings()) refresh();
 				}),

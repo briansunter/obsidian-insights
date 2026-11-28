@@ -1,18 +1,17 @@
 import { MarkdownView, type App, type Workspace } from 'obsidian';
 import { debounce } from '../util/debounce';
-import { fnv1a } from '../util/hash';
 import type { InsightsSettings } from '../settings';
 
 export interface EditorWatcherDeps {
 	app: App;
 	getSettings: () => InsightsSettings;
+	onLeaveNote?: () => void;
 	onTrigger: (reason: 'edit' | 'leaf-change' | 'manual') => void;
 }
 
 export class EditorWatcher {
 	private deps: EditorWatcherDeps;
 	private debounced: ReturnType<typeof debounce<['edit']>>;
-	private lastHash: string | null = null;
 	private lastContent: string | null = null;
 	private lastNotePath: string | null = null;
 	private disposers: Array<() => void> = [];
@@ -20,7 +19,7 @@ export class EditorWatcher {
 
 	constructor(deps: EditorWatcherDeps) {
 		this.deps = deps;
-		this.debounced = debounce((_: 'edit') => this.deps.onTrigger('edit'), this.deps.getSettings().debounceMs);
+		this.debounced = debounce(() => this.emitEdit(), this.deps.getSettings().debounceMs);
 	}
 
 	start(): void {
@@ -41,76 +40,59 @@ export class EditorWatcher {
 		// Reset the note baseline so a subsequent start() treats the current
 		// note as fresh instead of suppressing it as a duplicate leaf change.
 		this.lastNotePath = null;
-		this.lastHash = null;
 		this.lastContent = null;
 		this.started = false;
 	}
 
 	rebuildDebounce(): void {
 		this.debounced.cancel();
-		this.debounced = debounce((_: 'edit') => this.deps.onTrigger('edit'), this.deps.getSettings().debounceMs);
+		this.debounced = debounce(() => this.emitEdit(), this.deps.getSettings().debounceMs);
 	}
 
 	private bindEditor(workspace: Workspace): void {
 		const ref = workspace.on('editor-change', (_editor, info) => {
-			const settings = this.deps.getSettings();
-			if (!settings.autoRun) return;
-			if (settings.paused) return;
 			const view = workspace.getActiveViewOfType(MarkdownView);
-			if (!view) return;
-
-			const file = info?.file ?? view.file;
-			if (!file) return;
+			if (!view?.file || (info?.file && info.file.path !== view.file.path)) return;
+			this.debounced.cancel();
+			if (this.lastNotePath !== view.file.path) this.selectNote(view.file.path);
+			const settings = this.deps.getSettings();
+			if (!settings.autoRun || settings.paused) return;
 			const content = view.editor.getValue();
-			if (content.length < settings.minNoteChars) return;
-
-			if (file.path !== this.lastNotePath) {
-				this.lastNotePath = file.path;
-				this.lastHash = null;
-				this.lastContent = null;
-			}
-
-			const hash = fnv1a(content);
-			if (hash === this.lastHash) return;
-			const changedChars = this.lastContent === null
-				? content.length
-				: changedCharCount(this.lastContent, content);
-			if (changedChars < settings.minDelta) return;
-
-			this.lastHash = hash;
-			this.lastContent = content;
-			this.debounced('edit');
+			if (content.length < settings.minNoteChars || content === this.lastContent) return;
+			const delta = this.lastContent === null ? content.length : changedCharCount(this.lastContent, content);
+			if (delta >= settings.minDelta) this.debounced('edit');
 		});
 		this.disposers.push(() => workspace.offref(ref));
+	}
+
+	private emitEdit(): void {
+		const settings = this.deps.getSettings();
+		const view = this.deps.app.workspace.getActiveViewOfType(MarkdownView);
+		if (!settings.autoRun || settings.paused || !view?.file || view.file.path !== this.lastNotePath) return;
+		this.lastContent = view.editor.getValue();
+		this.deps.onTrigger('edit');
+	}
+
+	private selectNote(path: string | null): void {
+		if (path === this.lastNotePath) return;
+		this.debounced.cancel();
+		this.lastContent = null;
+		this.lastNotePath = path;
+		if (path) this.deps.onTrigger('leaf-change');
+		else this.deps.onLeaveNote?.();
 	}
 
 	private bindLeaf(workspace: Workspace): void {
 		const ref = workspace.on('active-leaf-change', (leaf) => {
-			const view = leaf?.view instanceof MarkdownView ? leaf.view : null;
-			const path = view?.file?.path ?? null;
-			if (path === null) {
-				// Non-Markdown leaf (sidebar, canvas, graph, or no leaf at all):
-				// drop the note baseline and any pending edit debounce so a later
-				// return to the *same* note is still reported as a leaf change.
-				// Without this, lastNotePath stays pinned to the previous note and
-				// the return trip (A -> non-Markdown -> A) is wrongly suppressed.
-				// Do not trigger here — sidebar/non-note focus must not start a run
-				// on its own; the reload happens when a Markdown note is reactivated.
-				this.lastNotePath = null;
-				this.lastHash = null;
-				this.lastContent = null;
-				this.debounced.cancel();
-				return;
-			}
-			if (path === this.lastNotePath) return;
-			this.lastNotePath = path;
-			this.lastHash = null;
-			this.lastContent = null;
-			this.debounced.cancel();
-			this.deps.onTrigger('leaf-change');
+			const view = leaf?.view;
+			this.selectNote(view instanceof MarkdownView ? view.file?.path ?? null : null);
 		});
-		this.disposers.push(() => workspace.offref(ref));
+		const selectActive = () => this.selectNote(workspace.getActiveViewOfType(MarkdownView)?.file?.path ?? null);
+		const fileRef = workspace.on('file-open', selectActive);
+		this.disposers.push(() => workspace.offref(ref), () => workspace.offref(fileRef));
+		selectActive();
 	}
+
 }
 
 function changedCharCount(prev: string, next: string): number {

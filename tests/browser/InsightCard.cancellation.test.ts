@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { makeElement } from '../helpers/obsidianDom';
 import { Component } from 'obsidian';
 import { renderInsightCard } from '../../src/ui/InsightCard';
 import { requestAutoFix } from '../../src/agent/autoFix';
@@ -12,33 +13,6 @@ vi.mock('../../src/ui/applyFix', () => ({ applyFix: vi.fn() }));
 
 const mockedRequestAutoFix = vi.mocked(requestAutoFix);
 const mockedApplyFix = vi.mocked(applyFix);
-
-function addObsidianMethods(el: HTMLElement): void {
-	const proto = el as unknown as Record<string, unknown>;
-	proto['createDiv'] = (opts?: { cls?: string; text?: string }): HTMLElement => {
-		const child = document.createElement('div');
-		addObsidianMethods(child);
-		if (opts?.cls) child.className = opts.cls;
-		if (opts?.text) child.textContent = opts.text;
-		el.appendChild(child);
-		return child;
-	};
-	proto['createEl'] = (tag: string, opts?: { cls?: string; text?: string; attr?: Record<string, string> }): HTMLElement => {
-		const child = document.createElement(tag);
-		addObsidianMethods(child);
-		if (opts?.cls) child.className = opts.cls;
-		if (opts?.text) child.textContent = opts.text;
-		for (const [key, value] of Object.entries(opts?.attr ?? {})) child.setAttribute(key, value);
-		el.appendChild(child);
-		return child;
-	};
-	proto['createSpan'] = (opts?: { cls?: string; text?: string }) =>
-		(proto['createEl'] as (tag: string, opts?: unknown) => HTMLElement)('span', opts);
-	proto['addClass'] = (cls: string) => el.classList.add(cls);
-	proto['removeClass'] = (cls: string) => el.classList.remove(cls);
-	proto['hasClass'] = (cls: string) => el.classList.contains(cls);
-	proto['setText'] = (text: string) => { el.textContent = text; };
-}
 
 function makeInsight(): Insight {
 	return {
@@ -67,8 +41,7 @@ describe('InsightCard auto-fix cancellation', () => {
 		let resolveRequest: ((value: null) => void) | undefined;
 		mockedRequestAutoFix.mockReturnValue(new Promise((resolve) => { resolveRequest = resolve; }));
 
-		const container = document.createElement('div');
-		addObsidianMethods(container);
+		const container = makeElement();
 		const handle = renderInsightCard(container, {
 			insight: makeInsight(),
 			app: {} as never,

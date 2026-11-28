@@ -10,6 +10,11 @@ describe('diff', () => {
 		expect(diff('a\nb\nc', 'a\nb\nc')).toEqual([]);
 	});
 
+	it('positions empty sides of insertions and deletions at the edit', () => {
+		expect(diff('a\nb\nc', 'a\nb\nx\nc')[0]).toMatchObject({ oldFrom: 3, oldTo: 2, newFrom: 3, newTo: 3 });
+		expect(diff('a\nb\nc', 'a\nb')[0]).toMatchObject({ oldFrom: 3, oldTo: 3, newFrom: 3, newTo: 2 });
+	});
+
 	it('detects a single line addition', () => {
 		const hunks = diff('a\nb', 'a\nb\nc');
 		expect(hunks).toHaveLength(1);

@@ -1,5 +1,6 @@
 import { Setting } from 'obsidian';
 import type { SettingsSectionHost } from '../settingsTypes';
+import { CATEGORY_LABELS } from '../labels';
 import { ALL_CATEGORIES } from '../../types';
 
 export function renderOutputSettings(host: SettingsSectionHost): void {
@@ -38,7 +39,7 @@ export function renderOutputSettings(host: SettingsSectionHost): void {
 
 	for (const category of ALL_CATEGORIES) {
 		new Setting(containerEl)
-			.setName(category)
+			.setName(CATEGORY_LABELS[category])
 			.setDesc('')
 			.addSlider((s) =>
 				s

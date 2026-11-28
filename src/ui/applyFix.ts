@@ -1,7 +1,8 @@
-import { MarkdownView, Notice, TFile, type App } from 'obsidian';
+import { Notice, type App } from 'obsidian';
 import type { InsightFix } from '../types';
 import { clamp, findExactInLines, findFuzzyInLines } from '../util/anchors';
-import { findMarkdownViewForPath } from './markdownView';
+import { isValidCurrentNoteRange } from '../runner/runnerPredicates';
+import { openMarkdownForFix } from './markdownView';
 
 export type ApplyResult = { ok: true } | { ok: false; reason: string };
 
@@ -35,29 +36,7 @@ async function doApplyFix(
 	opts: ApplyFixOptions,
 ): Promise<ApplyResult> {
 	if (opts.signal?.aborted) return cancelledResult();
-	const file = app.vault.getAbstractFileByPath(notePath);
-	if (!(file instanceof TFile)) {
-		return { ok: false, reason: `Note not found: ${notePath}` };
-	}
-
-	let view = findMarkdownViewForPath(app, notePath);
-	if (!view) {
-		await app.workspace.openLinkText(notePath, '', false);
-		if (opts.signal?.aborted) return cancelledResult();
-		view = findMarkdownViewForPath(app, notePath);
-		// Last resort: the active view, but only when it is actually the requested
-		// note — never an arbitrary MarkdownView, which could be a different file
-		// Obsidian left focused after the open failed or opened the wrong thing.
-		if (!view) {
-			const active = app.workspace.getActiveViewOfType(MarkdownView);
-			if (active && active.file?.path === notePath) {
-				view = active;
-			}
-		}
-	} else {
-		await app.workspace.revealLeaf(view.leaf);
-	}
-
+	const view = await openMarkdownForFix(app, notePath);
 	if (!view) {
 		return { ok: false, reason: 'Could not open the note for editing' };
 	}
@@ -69,27 +48,28 @@ async function doApplyFix(
 		if (opts.signal?.aborted) return cancelledResult();
 	}
 
+	if (view.file?.path !== notePath) return { ok: false, reason: 'The open note changed. Try again.' };
 	const editor = view.editor;
 	const lineCount = editor.lineCount();
 
-	let from = clamp(fix.from, 1, lineCount);
-	let to = clamp(fix.to, from, lineCount);
+	let { from, to } = fix;
 
-	const anchorText = opts.anchorText?.trim().length ? opts.anchorText : null;
-	if (anchorText) {
-		const located = locateAnchor(editor, anchorText, from, opts.strictAnchor === true);
-		if (!located) {
-			return {
-				ok: false,
-				reason: opts.strictAnchor
-					? 'Note changed while the fix was being generated. Click again to regenerate.'
-					: 'Original content not found in the note — it may have been edited since this insight was generated. Regenerate to refresh.',
-			};
-		}
-		const anchorFrom = opts.anchorRange?.from ?? fix.from;
+	const anchorText = opts.anchorText;
+	const anchorFrom = opts.anchorRange?.from ?? fix.from;
+	if (opts.strictAnchor && anchorText !== undefined && !anchorText.trim()) {
+		// Blank lines are indistinguishable. Only accept the original position.
+		if (!isValidCurrentNoteRange({ from, to }, lineCount)) return { ok: false, reason: 'The cited lines have changed.' };
+		const actual = Array.from({ length: to - from + 1 }, (_, i) => editor.getLine(from - 1 + i)).join('\n');
+		if (actual !== anchorText) return { ok: false, reason: 'The cited lines have changed.' };
+	} else if (anchorText?.trim()) {
+		const located = locateAnchor(editor, anchorText, anchorFrom, opts.strictAnchor === true);
+		if (!located) return { ok: false, reason: 'The cited text has changed. Generate a new fix.' };
 		const delta = located.from - anchorFrom;
-		from = clamp(fix.from + delta, 1, lineCount);
-		to = clamp(fix.to + delta, from, lineCount);
+		from += delta;
+		to += delta;
+	}
+	if (!isValidCurrentNoteRange({ from, to }, lineCount)) {
+		return { ok: false, reason: 'The fix falls outside this note. Generate a new fix.' };
 	}
 
 	const range = wholeLineRange(editor, from, to, fix.newText.length === 0);
@@ -112,7 +92,13 @@ async function doApplyFix(
 		true,
 	);
 
-	new Notice('Insight applied. Cmd+Z to undo.', 3000);
+	// The edit is already committed. A focus error must not present it as retryable.
+	try {
+		await app.workspace.revealLeaf(view.leaf);
+	} catch (err) {
+		console.warn('[insights] could not reveal the edited note', err);
+	}
+	new Notice('Insight applied. Use Undo to revert.', 3000);
 	return { ok: true };
 }
 

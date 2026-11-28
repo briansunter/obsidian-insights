@@ -11,6 +11,12 @@ Insights is an Obsidian desktop plugin that generates live writing insights for 
 - QMD semantic search when the local `qmd` binary is available, with an in-process lexical fallback.
 - Provider support for Anthropic, OpenAI, Google, and OpenAI-compatible OpenRouter endpoints.
 
+## Using the sidebar
+
+Open a Markdown note and select the lightbulb in the ribbon. Configure your provider and API key under **Settings → Insights**, then select **Generate**. New installations use manual generation. To generate after edits, enable **Auto-run on edit** in settings.
+
+Expand **Guidance and filters** to steer the next run or choose which categories to display. A card’s citation opens its source. **Apply** makes the suggested edit, and **Auto-fix** asks the provider to generate one. Use the editor’s **Undo** command to revert an applied fix.
+
 ## Privacy
 
 The plugin sends data only when an insight run or auto-fix run is triggered. The active note text, default guidance, and any vault note slices fetched through tools may be sent to the LLM provider configured in settings. API keys are stored in this vault's plugin data.
@@ -20,7 +26,7 @@ No hidden telemetry is collected by this plugin. QMD search, when enabled, runs 
 ## Requirements
 
 - Obsidian desktop.
-- Node.js 18 or newer for development.
+- Node.js 22.13 or newer and Bun for development.
 - An API key for the selected LLM provider.
 - Optional: the `qmd` CLI on `PATH` for semantic vault search.
 
@@ -41,8 +47,10 @@ bun run dev
 Run type-checking, linting, and a production bundle:
 
 ```bash
-bun run build
-bun run lint
+npm run build
+npm run lint
+npm test
+bun run test:bun
 ```
 
 ## Manual Installation

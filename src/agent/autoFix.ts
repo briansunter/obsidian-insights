@@ -1,9 +1,10 @@
 import { generateText } from 'ai';
-import { MarkdownView, TFile, type App } from 'obsidian';
+import { TFile, type App } from 'obsidian';
 import type { Insight, InsightFix } from '../types';
 import type { InsightsSettings } from '../settings';
 import { pickModel } from './provider';
-import { clamp, findExactInLines, findFuzzyInLines } from '../util/anchors';
+import { findExactInLines, findFuzzyInLines } from '../util/anchors';
+import { isValidCurrentNoteRange } from '../runner/runnerPredicates';
 import { findMarkdownViewForPath } from '../ui/markdownView';
 import { createAbortError, isAbortError } from '../util/abort';
 
@@ -36,15 +37,12 @@ export async function requestAutoFix(deps: AutoFixDeps): Promise<AutoFixResult |
 	const { app, settings, insight, notePath, guidance, signal } = deps;
 
 	throwIfAborted(signal);
-	const view = await openOrFindView(app, notePath, signal);
-	if (!view) {
-		console.warn('[insights] auto-fix: cannot open view for', notePath);
-		return null;
-	}
-
+	const view = findMarkdownViewForPath(app, notePath);
+	const file = app.vault.getAbstractFileByPath(notePath);
+	if (!(file instanceof TFile)) return null;
+	const text = view ? view.editor.getValue() : await app.vault.cachedRead(file);
 	throwIfAborted(signal);
-	const lines = view.editor.getValue().split('\n');
-	if (lines.length === 0) return null;
+	const lines = text.split('\n');
 
 	const located = locateRange(lines, insight);
 	if (!located) {
@@ -112,6 +110,7 @@ export async function requestAutoFix(deps: AutoFixDeps): Promise<AutoFixResult |
 			temperature: 0.1,
 		});
 		throwIfAborted(signal);
+		if (result.finishReason !== 'stop') return null;
 		raw = result.text ?? '';
 	} catch (err) {
 		if (isAbortError(err) || signal?.aborted) throw err;
@@ -139,40 +138,12 @@ export async function requestAutoFix(deps: AutoFixDeps): Promise<AutoFixResult |
 }
 
 function locateRange(lines: string[], insight: Insight): { from: number; to: number } | null {
-	const src = insight.source;
-	const srcFrom = 'from' in src ? src.from : 1;
-	const srcTo = 'to' in src ? src.to : srcFrom;
-	const fallbackFrom = clamp(srcFrom, 1, lines.length);
-	const fallbackTo = clamp(srcTo, fallbackFrom, lines.length);
-
-	if (insight.currentAnchorText && insight.currentAnchorText.trim().length > 0) {
-		const exact = findExactInLines(lines, insight.currentAnchorText, fallbackFrom);
-		if (exact) return exact;
-		const fuzzy = findFuzzyInLines(lines, insight.currentAnchorText, fallbackFrom, 0.4);
-		if (fuzzy) return fuzzy;
-		return null;
+	const { from, to } = insight.source;
+	if (insight.currentAnchorText?.trim()) {
+		return findExactInLines(lines, insight.currentAnchorText, from)
+			?? findFuzzyInLines(lines, insight.currentAnchorText, from, 0.4);
 	}
-
-	if (lines.length > 0) return { from: fallbackFrom, to: fallbackTo };
-	return null;
-}
-
-async function openOrFindView(
-	app: App,
-	path: string,
-	signal?: AbortSignal,
-): Promise<MarkdownView | null> {
-	throwIfAborted(signal);
-	const existing = findMarkdownViewForPath(app, path);
-	if (existing) return existing;
-
-	const file = app.vault.getAbstractFileByPath(path);
-	if (file instanceof TFile) {
-		await app.workspace.openLinkText(path, '', false);
-		throwIfAborted(signal);
-		return findMarkdownViewForPath(app, path);
-	}
-	return null;
+	return isValidCurrentNoteRange({ from, to }, lines.length) ? { from, to } : null;
 }
 
 function throwIfAborted(signal?: AbortSignal): void {

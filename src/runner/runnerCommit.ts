@@ -1,7 +1,6 @@
 import { TFile, type App } from 'obsidian';
 import type { Insight, ReviseOps } from '../types';
 import type { InsightsSettings } from '../settings';
-import { driftScore } from '../util/levenshtein';
 import { InsightsStore } from './InsightsStore';
 import {
 	isValidCurrentNoteFixRange,
@@ -46,9 +45,10 @@ export class RunnerCommitter {
 		// at a file that exists at commit time. An outgoing-link target may be
 		// unresolved, or the note may have been deleted mid-run.
 		const existing = this.filterExistingVaultSources(insights);
-		const lineCount = runCtx.textAtStart.split('\n').length;
+		const lines = runCtx.textAtStart.split('\n');
+		const lineCount = lines.length;
 		const bounded = this.filterValidCurrentNoteRanges(existing, lineCount);
-		const fixedSanitized = this.sanitizeCurrentNoteFixes(bounded, lineCount);
+		const fixedSanitized = this.sanitizeCurrentNoteFixes(bounded, lines);
 		const capped = capByConfidence(fixedSanitized, settings.maxInsights);
 
 		this.deps.snapshotByPath.set(runCtx.notePath, {
@@ -128,7 +128,7 @@ export class RunnerCommitter {
 				rejected++;
 				continue;
 			}
-			const key = `${a.category}|${(a.currentAnchorText ?? '').slice(0, 200)}|${a.title}`;
+			const key = JSON.stringify([anchorKey(a), a.title]);
 			if (seenAddKeys.has(key)) {
 				rejected++;
 				continue;
@@ -146,26 +146,35 @@ export class RunnerCommitter {
 				next.push(ins);
 				continue;
 			}
+			const sourceChanged = u.source && anchorKey({ ...ins, source: u.source }) !== anchorKey(ins);
 			const updated: Insight = {
 				...ins,
 				title: u.title ?? ins.title,
 				body: u.body ?? ins.body,
 				source: u.source ?? ins.source,
 				confidence: u.confidence ?? ins.confidence,
-				fix: u.fix === null ? undefined : u.fix ?? ins.fix,
+				fix: u.fix === undefined && !sourceChanged ? ins.fix : u.fix ?? undefined,
+				fixAnchorText: undefined,
 				lastTouchedAt: now,
 				isUpdated: true,
 			};
 			if (u.source && u.source.kind === 'current-note') {
 				const slice = lines.slice(u.source.from - 1, u.source.to).join('\n');
+				updated.originalAnchorText = slice;
 				updated.currentAnchorText = slice;
-				updated.anchorDriftScore = driftScore(updated.originalAnchorText, slice);
+				updated.stale = false;
+				updated.anchorDriftScore = 0;
+			} else if (sourceChanged) {
+				updated.originalAnchorText = '';
+				updated.currentAnchorText = '';
+				updated.anchorDriftScore = 0;
+				updated.stale = false;
 			}
 			next.push(updated);
 		}
 		for (const a of adds) next.push(a);
 
-		const fixSanitized = this.sanitizeCurrentNoteFixes(next, lineCount);
+		const fixSanitized = this.sanitizeCurrentNoteFixes(next, lines);
 		const dedupedAndCapped = capByConfidence(dedupeByAnchor(fixSanitized), settings.maxInsights);
 
 		this.deps.snapshotByPath.set(runCtx.notePath, {
@@ -193,11 +202,11 @@ export class RunnerCommitter {
 	}
 
 	private canCommit(runCtx: RunCtx): boolean {
-	return (
-		!runCtx.signal.aborted &&
-		this.deps.ensureRunTextStillCurrent(runCtx) &&
-		this.deps.ensureRunNoteStillActive(runCtx)
-	);
+		return (
+			!runCtx.signal.aborted &&
+			this.deps.ensureRunTextStillCurrent(runCtx) &&
+			this.deps.ensureRunNoteStillActive(runCtx)
+		);
 	}
 
 	private filterExistingVaultSources(insights: Insight[]): Insight[] {
@@ -233,24 +242,32 @@ export class RunnerCommitter {
 		return out;
 	}
 
-	private sanitizeCurrentNoteFixes(insights: Insight[], lineCount: number): Insight[] {
+	private sanitizeCurrentNoteFixes(insights: Insight[], lines: string[]): Insight[] {
+		const lineCount = lines.length;
 		return insights.map((ins) => {
 			if (ins.source.kind !== 'current-note' || !ins.fix) return ins;
-			if (isValidCurrentNoteFixRange(ins.fix, lineCount)) return ins;
+			if (isValidCurrentNoteFixRange(ins.fix, lineCount)) {
+				return { ...ins, fixAnchorText: lines.slice(ins.fix.from - 1, ins.fix.to).join('\n') };
+			}
 			console.warn('[insights] stripped out-of-bounds fix from current-note insight', {
 				from: ins.fix.from,
 				to: ins.fix.to,
 				lineCount,
 			});
-			return { ...ins, fix: undefined };
+			return { ...ins, fix: undefined, fixAnchorText: undefined };
 		});
 	}
+}
+
+function anchorKey(insight: Insight): string {
+	const { source } = insight;
+	return JSON.stringify([insight.category, source.kind, source.kind === 'vault-note' ? source.path : null, source.from, source.to]);
 }
 
 function dedupeByAnchor(list: Insight[]): Insight[] {
 	const seen = new Map<string, Insight>();
 	for (const ins of list) {
-		const key = `${ins.category}|${(ins.currentAnchorText ?? '').slice(0, 200)}`;
+		const key = anchorKey(ins);
 		const existing = seen.get(key);
 		if (!existing || ins.confidence > existing.confidence) seen.set(key, ins);
 	}

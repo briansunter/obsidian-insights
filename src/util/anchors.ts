@@ -81,7 +81,7 @@ export function findTrimmedCandidates(
 	if (trimmedFirst.length < minFirstLineLength) return [];
 
 	const candidates: number[] = [];
-	for (let i = 0; i < lines.length; i++) {
+	for (let i = 0; i <= lines.length - anchorLines.length; i++) {
 		if (lines[i]!.trim() !== trimmedFirst) continue;
 		// Verify remaining anchor lines match (trimmed)
 		let allMatch = true;

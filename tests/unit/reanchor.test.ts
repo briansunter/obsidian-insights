@@ -264,4 +264,17 @@ describe('reanchor', () => {
 		expect(result.staleIds.has('test-id')).toBe(true);
 		expect(result.resolvedCount).toBe(0);
 	});
+
+	it('moves a contained fix with its source after new lines are inserted above it', () => {
+		const fix = { from: 2, to: 2, newText: 'replacement' };
+		const insight = makeInsight({ source: { kind: 'current-note', from: 1, to: 2 },
+			currentAnchorText: 'first\nsecond', fix });
+		const result = reanchor([insight], 'heading\nfirst\nsecond', OPTS);
+		expect(result.insights[0]?.fix).toEqual({ ...fix, from: 3, to: 3 });
+	});
+
+	it('discards an external fix whose target content changed independently of the citation', () => {
+		const insight = makeInsight({ fix: { from: 2, to: 2, newText: 'replacement' }, fixAnchorText: 'old' });
+		expect(reanchor([insight], 'anchor text\nchanged', OPTS).insights[0]?.fix).toBeUndefined();
+	});
 });

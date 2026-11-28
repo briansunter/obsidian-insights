@@ -1,5 +1,3 @@
-import { fnv1a32 } from './hash';
-
 /**
  * Conservative ceiling on the number of LCS matrix cells ((m+1)*(n+1)) we are
  * willing to allocate. The precise diff is O(m*n) in time and memory and can
@@ -39,19 +37,11 @@ export function diff(prev: string, next: string): DiffHunk[] {
 		return coarseReplacement(a, b, m, n);
 	}
 
-	const hashesA = a.map(hashLine);
-	const hashesB = b.map(hashLine);
-
-	const lcs = buildLcs(hashesA, hashesB);
-	const ops = backtrack(lcs, hashesA, hashesB, m, n);
-	return groupHunks(ops, a, b);
+	const lcs = buildLcs(a, b);
+	return groupHunks(backtrack(lcs, a, b, m, n), a, b);
 }
 
-interface Op {
-	kind: 'eq' | 'del' | 'ins';
-	oldIdx?: number;
-	newIdx?: number;
-}
+type Op = 'eq' | 'del' | 'ins';
 
 /**
  * Fallback used when the precise O(m*n) LCS diff would exceed the cell budget.
@@ -70,7 +60,7 @@ function coarseReplacement(a: string[], b: string[], m: number, n: number): Diff
 	return [{ oldFrom: 1, oldTo: m, newFrom: 1, newTo: n, oldLines: a.slice(), newLines: b.slice() }];
 }
 
-function buildLcs(a: number[], b: number[]): number[][] {
+function buildLcs(a: string[], b: string[]): number[][] {
 	const m = a.length;
 	const n = b.length;
 	const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
@@ -85,29 +75,29 @@ function buildLcs(a: number[], b: number[]): number[][] {
 	return dp;
 }
 
-function backtrack(dp: number[][], a: number[], b: number[], m: number, n: number): Op[] {
+function backtrack(dp: number[][], a: string[], b: string[], m: number, n: number): Op[] {
 	const ops: Op[] = [];
 	let i = m;
 	let j = n;
 	while (i > 0 && j > 0) {
 		if (a[i - 1] === b[j - 1]) {
-			ops.push({ kind: 'eq', oldIdx: i - 1, newIdx: j - 1 });
+			ops.push('eq');
 			i--;
 			j--;
 		} else if (dp[i - 1]![j]! >= dp[i]![j - 1]!) {
-			ops.push({ kind: 'del', oldIdx: i - 1 });
+			ops.push('del');
 			i--;
 		} else {
-			ops.push({ kind: 'ins', newIdx: j - 1 });
+			ops.push('ins');
 			j--;
 		}
 	}
 	while (i > 0) {
-		ops.push({ kind: 'del', oldIdx: i - 1 });
+		ops.push('del');
 		i--;
 	}
 	while (j > 0) {
-		ops.push({ kind: 'ins', newIdx: j - 1 });
+		ops.push('ins');
 		j--;
 	}
 	ops.reverse();
@@ -116,39 +106,29 @@ function backtrack(dp: number[][], a: number[], b: number[], m: number, n: numbe
 
 function groupHunks(ops: Op[], a: string[], b: string[]): DiffHunk[] {
 	const hunks: DiffHunk[] = [];
-	let i = 0;
-	while (i < ops.length) {
-		if (ops[i]?.kind === 'eq') {
-			i++;
+	let oldIndex = 0;
+	let newIndex = 0;
+	let hunk: DiffHunk | undefined;
+	for (const op of ops) {
+		if (op === 'eq') {
+			oldIndex++;
+			newIndex++;
+			hunk = undefined;
 			continue;
 		}
-		const start = i;
-		while (i < ops.length && ops[i]?.kind !== 'eq') i++;
-		const end = i;
-
-		const slice = ops.slice(start, end);
-		const oldIdxs = slice.filter((o) => o.kind === 'del').map((o) => o.oldIdx as number);
-		const newIdxs = slice.filter((o) => o.kind === 'ins').map((o) => o.newIdx as number);
-
-		const oldFrom = oldIdxs.length > 0 ? Math.min(...oldIdxs) + 1 : (slice[0]?.oldIdx ?? 0) + 1;
-		const oldTo = oldIdxs.length > 0 ? Math.max(...oldIdxs) + 1 : oldFrom - 1;
-		const newFrom = newIdxs.length > 0 ? Math.min(...newIdxs) + 1 : (slice[0]?.newIdx ?? 0) + 1;
-		const newTo = newIdxs.length > 0 ? Math.max(...newIdxs) + 1 : newFrom - 1;
-
-		hunks.push({
-			oldFrom,
-			oldTo,
-			newFrom,
-			newTo,
-			oldLines: oldIdxs.map((k) => a[k] ?? ''),
-			newLines: newIdxs.map((k) => b[k] ?? ''),
-		});
+		if (!hunk) {
+			hunk = { oldFrom: oldIndex + 1, oldTo: oldIndex, newFrom: newIndex + 1, newTo: newIndex, oldLines: [], newLines: [] };
+			hunks.push(hunk);
+		}
+		if (op === 'del') {
+			hunk.oldLines.push(a[oldIndex++]!);
+			hunk.oldTo = oldIndex;
+		} else {
+			hunk.newLines.push(b[newIndex++]!);
+			hunk.newTo = newIndex;
+		}
 	}
 	return hunks;
-}
-
-function hashLine(s: string): number {
-	return fnv1a32(s);
 }
 
 export function formatHunksForPrompt(

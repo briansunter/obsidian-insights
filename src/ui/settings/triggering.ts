@@ -8,7 +8,7 @@ export function renderTriggeringSettings(host: SettingsSectionHost): void {
 
 	new Setting(containerEl)
 		.setName('Auto-run on edit')
-		.setDesc('Automatically generate insights as you type (debounced).')
+		.setDesc('Send the open note and any vault excerpts used for insights to your selected provider after you stop typing.')
 		.addToggle((t) =>
 			t.setValue(plugin.settings.autoRun).onChange(async (v) => {
 				plugin.settings.autoRun = v;

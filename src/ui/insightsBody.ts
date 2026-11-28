@@ -1,85 +1,112 @@
 import type { App, Component } from 'obsidian';
-import type { Insight, InsightCategory } from '../types';
-import { ALL_CATEGORIES } from '../types';
+import { ALL_CATEGORIES, type Insight, type InsightCategory } from '../types';
 import type { InsightsState } from '../runner/InsightsStore';
 import type { InsightsSettings } from '../settings';
 import { renderInsightCard, type InsightCardHandle } from './InsightCard';
+import { cardSignature } from './bodySignature';
 import { CATEGORY_LABELS } from './labels';
 
-export interface InsightsBodyOptions {
-	bodyEl: HTMLElement;
-	state: InsightsState;
-	filter: Record<InsightCategory, boolean>;
-	settings: InsightsSettings;
+interface BodyActions {
 	app: App;
 	parent: Component;
 	getSettings: () => InsightsSettings;
-	onDismiss: (id: string) => void;
-	onApplied: (id: string) => void;
+	onDismiss: (id: string, path: string | null) => void;
+	resetFilters: () => void;
 }
 
-export function renderInsightsBody(opts: InsightsBodyOptions): InsightCardHandle[] {
-	const { bodyEl, state, filter, settings, app, parent, getSettings, onDismiss, onApplied } = opts;
-	bodyEl.empty();
+interface Card {
+	element: HTMLElement;
+	handle: InsightCardHandle;
+	signature: string;
+}
 
-	const isGenerating = state.status.kind === 'generating';
-	const visible = state.insights.filter((i) => filter[i.category] !== false);
-	if (visible.length === 0) {
-		if (isGenerating) {
-			renderSkeleton(bodyEl);
-		} else if (state.status.kind === 'error') {
-			bodyEl.createDiv({ cls: 'insights-empty', text: state.status.message });
-		} else {
-			bodyEl.createDiv({
-				cls: 'insights-empty',
-				text: settings.autoRun
-					? 'Type in a note for a moment and insights will appear here.'
-					: 'Auto-run is disabled. Click Regenerate to fetch insights for the active note.',
+export class InsightsBody {
+	private groups = new Map<InsightCategory, HTMLElement>();
+	private cards = new Map<string, Card>();
+	private message: HTMLElement;
+
+	constructor(private root: HTMLElement, private actions: BodyActions) {
+		for (const category of ALL_CATEGORIES) {
+			const group = root.createDiv({ cls: 'insights-group' });
+			group.createEl('h3', { cls: `insights-group__heading insights-group__heading--${category}` });
+			this.groups.set(category, group);
+		}
+		this.message = root.createDiv();
+	}
+
+	render(state: InsightsState, filter: Record<InsightCategory, boolean>): void {
+		const visible = state.insights.filter((insight) => filter[insight.category]);
+		const ids = new Set(visible.map((insight) => insight.id));
+		for (const [id, card] of this.cards) {
+			if (!ids.has(id)) this.remove(id, card);
+		}
+		for (const [category, group] of this.groups) {
+			const items = visible.filter((insight) => insight.category === category);
+			group.hidden = items.length === 0;
+			group.firstElementChild!.textContent = `${CATEGORY_LABELS[category]} · ${items.length}`;
+			items.forEach((insight, index) => this.updateCard(group, index + 1, insight, state.notePath));
+		}
+		this.renderMessage(state, visible.length);
+	}
+
+	private updateCard(group: HTMLElement, index: number, insight: Insight, path: string | null): void {
+		const signature = JSON.stringify([path, cardSignature(insight)]);
+		let card = this.cards.get(insight.id);
+		if (!card || signature !== card.signature) {
+			if (card) this.remove(insight.id, card);
+			const handle = renderInsightCard(group, {
+				...this.actions, insight, notePath: path,
+				onDismiss: (id) => this.actions.onDismiss(id, path),
+				onApplied: (id) => this.actions.onDismiss(id, path),
 			});
+			card = { handle, signature, element: group.lastElementChild as HTMLElement };
+			this.cards.set(insight.id, card);
 		}
-		return [];
+		card.element.classList.toggle('is-new', !!insight.isNew);
+		card.element.classList.toggle('is-updated', !!insight.isUpdated);
+		const next = group.children.item(index);
+		if (next !== card.element) group.insertBefore(card.element, next);
 	}
 
-	const groups = new Map<InsightCategory, Insight[]>();
-	for (const insight of visible) {
-		const arr = groups.get(insight.category) ?? [];
-		arr.push(insight);
-		groups.set(insight.category, arr);
-	}
-
-	const handles: InsightCardHandle[] = [];
-	for (const category of ALL_CATEGORIES) {
-		const items = groups.get(category);
-		if (!items || items.length === 0) continue;
-		const group = bodyEl.createDiv({ cls: 'insights-group' });
-		group.createDiv({
-			cls: 'insights-group__heading',
-			text: `${CATEGORY_LABELS[category]} · ${items.length}`,
-		});
-		for (const insight of items) {
-			handles.push(
-				renderInsightCard(group, {
-					insight,
-					app,
-					notePath: state.notePath,
-					parent,
-					getSettings,
-					onDismiss,
-					onApplied,
-				}),
-			);
+	private renderMessage(state: InsightsState, count: number): void {
+		this.message.empty();
+		const settings = this.actions.getSettings();
+		if (state.status.kind === 'error') {
+			this.message.createDiv({ cls: 'insights-error', text: state.status.message });
+		}
+		if (count > 0) {
+			if (state.status.kind === 'generating' && count < settings.maxInsights) {
+				this.message.createDiv({ cls: 'insights-thinking-trail', text: 'Looking for more…' });
+			}
+			return;
+		}
+		if (state.status.kind === 'error' && !state.insights.length) return;
+		const empty = this.message.createDiv({ cls: 'insights-empty' });
+		if (state.insights.length) {
+			empty.createEl('strong', { text: 'All insights are hidden by filters' });
+			empty.createEl('button', { text: 'Show all categories' }).addEventListener('click', () => {
+				this.actions.resetFilters();
+				this.root.scrollTop = 0;
+				this.root.querySelector<HTMLButtonElement>('.insights-card__cite-btn')?.focus({ preventScroll: true });
+			});
+		} else if (state.status.kind === 'generating') {
+			const skeleton = empty.createDiv({ cls: 'insights-skeleton' });
+			for (let i = 0; i < 3; i++) skeleton.createDiv({ cls: 'insights-skeleton__line' });
+		} else {
+			empty.createEl('strong', { text: state.dismissedIds.size ? 'All insights dismissed' : 'No insights yet' });
+			empty.createSpan({ text: settings.autoRun && !settings.paused
+				? 'Edit a note and insights will appear here, or select Generate.'
+				: 'Select Generate to get insights for the open note.' });
 		}
 	}
 
-	if (isGenerating && visible.length < settings.maxInsights) {
-		bodyEl.createDiv({ cls: 'insights-thinking-trail', text: 'Looking for more…' });
+	private remove(id: string, card: Card): void {
+		card.handle.dispose();
+		card.element.remove();
+		this.cards.delete(id);
 	}
-	return handles;
-}
 
-function renderSkeleton(bodyEl: HTMLElement): void {
-	const skel = bodyEl.createDiv({ cls: 'insights-skeleton' });
-	skel.createDiv({ cls: 'insights-skeleton__line' });
-	skel.createDiv({ cls: 'insights-skeleton__line' });
-	skel.createDiv({ cls: 'insights-skeleton__line is-short' });
+	dispose(): void {
+		for (const [id, card] of this.cards) this.remove(id, card);
+	}
 }

@@ -1,4 +1,4 @@
-import { MarkdownView, type App } from 'obsidian';
+import { MarkdownView, TFile, type App } from 'obsidian';
 
 /**
  * Resolve the MarkdownView the user is most likely acting on, in priority order:
@@ -71,4 +71,20 @@ export function findMarkdownViewForPath(app: App, path: string): MarkdownView | 
 		}
 	});
 	return found;
+}
+
+/** Keep the originating sidebar active until the user-requested edit is complete. */
+export async function openMarkdownForFix(app: App, path: string): Promise<MarkdownView | null> {
+	const existing = findMarkdownViewForPath(app, path);
+	if (existing) return existing;
+	const file = app.vault.getAbstractFileByPath(path);
+	if (!(file instanceof TFile) || file.extension.toLowerCase() !== 'md') return null;
+	const origin = preferredMarkdownView(app)?.leaf;
+	const leaf = app.workspace.getLeaf('tab');
+	// Obsidian may immediately activate a newly allocated tab. Keep the original
+	// note selected until the fix commits, so opening its target cannot cancel it.
+	if (origin) app.workspace.setActiveLeaf(origin, { focus: false });
+	await leaf.openFile(file, { active: false });
+	if (leaf.isDeferred) await leaf.loadIfDeferred();
+	return leaf.view instanceof MarkdownView && leaf.view.file?.path === path ? leaf.view : null;
 }

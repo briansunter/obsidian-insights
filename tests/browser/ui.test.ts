@@ -4,53 +4,9 @@ import { renderInsightCard } from '../../src/ui/InsightCard';
 import { buildBodySignature } from '../../src/ui/InsightsView';
 import { CATEGORY_LABELS } from '../../src/ui/labels';
 import { ALL_CATEGORIES, type Insight, type InsightCategory } from '../../src/types';
-import type { InsightsSettings } from '../../src/settings';
+import { DEFAULT_SETTINGS, type InsightsSettings } from '../../src/settings';
 
-// Augment HTMLElement with Obsidian's DOM extension methods for jsdom
-function addObsidianMethods(el: HTMLElement): HTMLElement {
-	const proto = el as unknown as Record<string, unknown>;
-	proto['createDiv'] = (opts?: { cls?: string | string[]; text?: string }) => {
-		const child = document.createElement('div');
-		addObsidianMethods(child);
-		applyOpts(child, opts);
-		el.appendChild(child);
-		return child;
-	};
-	proto['createEl'] = (tag: string, opts?: { cls?: string | string[]; text?: string; attr?: Record<string, string> }) => {
-		const child = document.createElement(tag as keyof HTMLElementTagNameMap);
-		addObsidianMethods(child);
-		applyOpts(child, opts);
-		if (opts?.attr) {
-			for (const [k, v] of Object.entries(opts.attr)) child.setAttribute(k, String(v));
-		}
-		el.appendChild(child);
-		return child;
-	};
-	proto['createSpan'] = (opts?: { cls?: string | string[]; text?: string; attr?: Record<string, string> }) =>
-		(proto['createEl'] as (tag: string, opts?: unknown) => HTMLElement)('span', opts);
-	proto['empty'] = () => { while (el.firstChild) el.removeChild(el.firstChild); };
-	proto['setText'] = (text: string) => { el.textContent = text; };
-	proto['addClass'] = (cls: string) => el.classList.add(cls);
-	proto['removeClass'] = (cls: string) => el.classList.remove(cls);
-	proto['hasClass'] = (cls: string) => el.classList.contains(cls);
-	proto['toggleClass'] = (cls: string, value: boolean) => el.classList.toggle(cls, value);
-	return el;
-}
-
-function applyOpts(el: HTMLElement, opts?: { cls?: string | string[]; text?: string }): void {
-	if (!opts) return;
-	if (opts.cls) {
-		const classes = typeof opts.cls === 'string' ? opts.cls.split(' ') : opts.cls;
-		for (const cls of classes) el.classList.add(cls);
-	}
-	if (opts.text) el.textContent = opts.text;
-}
-
-function makeContainer(): HTMLElement {
-	const el = document.createElement('div');
-	addObsidianMethods(el);
-	return el;
-}
+import { makeElement } from '../helpers/obsidianDom';
 
 function makeApp() {
 	return {
@@ -82,31 +38,8 @@ function makeInsight(overrides: Partial<Insight> = {}): Insight {
 	};
 }
 
-function makeSettings(overrides: Partial<InsightsSettings> = {}): InsightsSettings {
-	return {
-		provider: 'anthropic',
-		apiKey: '',
-		model: 'claude-haiku-4-5',
-		baseUrl: '',
-		debounceMs: 10000,
-		enabledCategories: ['improvement', 'next-idea'],
-		targetInsightCount: 6,
-		guidance: '',
-		maxDiffChars: 4000,
-		useQmd: false,
-		qmdBinary: '',
-		qmdMaxFiles: 500,
-		qmdMaxFileSizeKb: 500,
-		maxFiles: 500,
-		maxFileSizeKb: 500,
-		driftThreshold: 0.3,
-		forceFullAfterMs: 300000,
-		minTokensForRevise: 50,
-		autoFixProvider: '',
-		autoFixModel: '',
-		autoFixApiKey: '',
-		...overrides,
-	} as InsightsSettings;
+function makeSettings(): InsightsSettings {
+	return { ...DEFAULT_SETTINGS };
 }
 
 function makeParent() {
@@ -117,7 +50,7 @@ describe('renderInsightCard (browser/jsdom)', () => {
 	let container: HTMLElement;
 
 	beforeEach(() => {
-		container = makeContainer();
+		container = makeElement();
 	});
 
 	it('renders a card element in the container', () => {
@@ -213,17 +146,12 @@ describe('renderInsightCard (browser/jsdom)', () => {
 		expect(card?.classList.contains('is-stale')).toBe(false);
 	});
 
-	it('renders the category chip', () => {
+	it('uses the insight title as the card heading', () => {
 		renderInsightCard(container, {
-			insight: makeInsight({ category: 'next-idea' }),
-			app: makeApp(),
-			notePath: 'notes/test.md',
-			parent: makeParent(),
-			getSettings: () => makeSettings(),
-			onDismiss: vi.fn(),
+			insight: makeInsight(), app: makeApp(), notePath: 'draft.md',
+			parent: makeParent(), getSettings: () => makeSettings(), onDismiss: vi.fn(),
 		});
-		const chip = container.querySelector('.insights-chip');
-		expect(chip?.textContent).toBe('Next idea');
+		expect(container.querySelector('h4')?.textContent).toBe('Test Card Title');
 	});
 
 	it('renders the confidence percentage', () => {
@@ -294,29 +222,16 @@ describe('renderInsightCard (browser/jsdom)', () => {
 		expect(onDismiss).toHaveBeenCalledWith('dismiss-me');
 	});
 
-	it('renders all category labels correctly using shared CATEGORY_LABELS', () => {
-		// Verify the shared labels map has the canonical values.
-		expect(CATEGORY_LABELS['custom']).toBe('Other');
-		expect(CATEGORY_LABELS['improvement']).toBe('Improvement');
-		expect(CATEGORY_LABELS['next-idea']).toBe('Next idea');
-		expect(CATEGORY_LABELS['connection']).toBe('Connection');
-		expect(CATEGORY_LABELS['counter-argument']).toBe('Counter');
-		expect(CATEGORY_LABELS['reference']).toBe('Reference');
-
-		// Verify the card chip text matches CATEGORY_LABELS for every category.
-		for (const [category, expectedLabel] of Object.entries(CATEGORY_LABELS)) {
-			const c = makeContainer();
-			renderInsightCard(c, {
-				insight: makeInsight({ category: category as never }),
-				app: makeApp(),
-				notePath: 'notes/test.md',
-				parent: makeParent(),
-				getSettings: () => makeSettings(),
-				onDismiss: vi.fn(),
-			});
-			const chip = c.querySelector('.insights-chip');
-			expect(chip?.textContent).toBe(expectedLabel);
-		}
+	it('shows a missing vault citation without offering a fix against the active note', () => {
+		renderInsightCard(container, {
+			insight: makeInsight({ source: { kind: 'vault-note', path: 'gone.md', from: 1, to: 1 } }),
+			app: makeApp(), notePath: 'current.md', parent: makeParent(),
+			getSettings: () => makeSettings(), onDismiss: vi.fn(),
+		});
+		const cite = container.querySelector<HTMLButtonElement>('.insights-card__cite-btn');
+		expect(cite?.disabled).toBe(true);
+		expect(cite?.textContent).toContain('gone.md');
+		expect(container.querySelector('.insights-card__fix-group')).toBeNull();
 	});
 
 	it('renders fix controls when insight has a fix', () => {

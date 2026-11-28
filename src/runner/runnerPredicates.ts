@@ -82,7 +82,7 @@ export function isValidCurrentNoteRange(
 	range: { from: number; to: number },
 	lineCount: number,
 ): boolean {
-	return range.from >= 1 && range.to >= range.from && range.to <= lineCount;
+	return Number.isInteger(range.from) && Number.isInteger(range.to) && range.from >= 1 && range.to >= range.from && range.to <= lineCount;
 }
 
 /**

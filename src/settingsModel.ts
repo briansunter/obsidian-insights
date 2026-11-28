@@ -40,7 +40,7 @@ export const DEFAULT_SETTINGS: InsightsSettings = {
 	model: 'claude-haiku-4-5-20251001',
 	baseUrl: '',
 
-	autoRun: true,
+	autoRun: false,
 	paused: false,
 	debounceMs: 10000,
 	minDelta: 120,

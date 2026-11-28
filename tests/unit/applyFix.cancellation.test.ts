@@ -56,4 +56,20 @@ describe('applyFix cancellation', () => {
 		expect(await second).toEqual({ ok: false, reason: 'Fix cancelled.' });
 		expect(replaceRange).toHaveBeenCalledTimes(1);
 	});
+
+	it.each([
+		{ from: 2, to: 3, anchor: undefined },
+		{ from: 1, to: 1, anchor: '  ' },
+		{ from: 1, to: 1, anchor: 'original draft' },
+	])('rejects a missing or changed target instead of replacing unrelated text', async ({ from, to, anchor }) => {
+		const app = new App();
+		const view = new MarkdownView();
+		view.file = new TFile('draft.md');
+		(app.workspace as unknown as { setActiveView(v: MarkdownView): void }).setActiveView(view);
+		Object.assign(view, { getState: () => ({ mode: 'source' }) });
+		Object.assign(view.editor, { lineCount: () => 1, getLine: () => 'original drafts' });
+		const replace = vi.spyOn(view.editor, 'replaceRange');
+		expect((await applyFix(app, 'draft.md', { from, to, newText: 'new' }, { strictAnchor: true, anchorText: anchor })).ok).toBe(false);
+		expect(replace).not.toHaveBeenCalled();
+	});
 });

@@ -48,8 +48,8 @@ export function renderFixControls(
 		text: label,
 		attr: {
 			title: hasFix
-				? `Replace the cited lines with the suggested fix in ${editPath}. Cmd+Z to undo.`
-				: `Ask the model to generate and apply a fix in ${editPath}. Cmd+Z to undo.`,
+				? `Replace the cited lines with the suggested fix in ${editPath}. Use Undo to revert.`
+				: `Ask the model to generate and apply a fix in ${editPath}. Use Undo to revert.`,
 		},
 	});
 
@@ -58,13 +58,14 @@ export function renderFixControls(
 			? 'insights-card__apply-btn insights-card__fix-caret'
 			: 'insights-card__autofix-btn insights-card__fix-caret',
 		text: '▾',
-		attr: { title: 'Customize fix with guidance' },
+		attr: { title: 'Customize fix with guidance', 'aria-label': 'Customize fix with guidance', 'aria-expanded': 'false' },
 	});
 
 	const guidancePane = card.createDiv({ cls: 'insights-card__guidance-pane is-hidden' });
 	const guidanceInput = guidancePane.createEl('textarea', {
 		cls: 'insights-card__guidance-input',
 		attr: {
+			'aria-label': 'Fix guidance',
 			placeholder: "Custom instructions (e.g. 'preserve tone', 'make more concise', 'use simpler words')",
 			rows: '2',
 		},
@@ -74,7 +75,9 @@ export function renderFixControls(
 		text: 'Apply with guidance',
 	});
 
+	const feedback = card.createEl('div', { cls: 'insights-fix-feedback', attr: { role: 'status' } });
 	const setBusy = (target: HTMLButtonElement, text: string) => {
+		feedback.setText('');
 		target.disabled = true;
 		target.setText(text);
 		target.addClass('is-busy');
@@ -95,9 +98,8 @@ export function renderFixControls(
 
 	const runFlow = async (guidance?: string): Promise<boolean> => {
 		let fix: InsightFix | undefined = guidance ? undefined : insight.fix;
-		let anchorForApply: string | undefined = insight.currentAnchorText;
-		let anchorRangeForApply = { from: insight.source.from, to: insight.source.to };
-		let strictAnchor = false;
+		let anchorForApply = insight.fixAnchorText ?? (insight.currentAnchorText || undefined);
+		let anchorRangeForApply = insight.fixAnchorText !== undefined && fix ? fix : insight.source;
 		try {
 			if (!fix) {
 				const generated = await requestAutoFix({
@@ -108,27 +110,30 @@ export function renderFixControls(
 					guidance,
 					signal: controller.signal,
 				});
-				if (!generated) return false;
+				if (!generated || controller.signal.aborted) {
+					if (!disposed) feedback.setText('No replacement was available. Refresh the insight or adjust its guidance.');
+					return false;
+				}
 				fix = generated.fix;
 				anchorForApply = generated.anchorText;
-				anchorRangeForApply = { from: generated.fix.from, to: generated.fix.to };
-				strictAnchor = true;
+				anchorRangeForApply = generated.fix;
 			}
 			const result = await applyFix(app, editPath, fix, {
 				anchorText: anchorForApply,
 				anchorRange: anchorRangeForApply,
-				strictAnchor,
+				strictAnchor: true,
 				signal: controller.signal,
 			});
 			if (!result.ok) {
 				if (controller.signal.aborted) return false;
-				console.warn('[insights] apply failed:', result.reason);
+				feedback.setText(result.reason);
 				return false;
 			}
 			onApplied?.(insight.id);
 			return true;
 		} catch (err) {
 			if (isAbortError(err) || controller.signal.aborted) return false;
+			feedback.setText('Could not apply the fix. Try again.');
 			console.warn('[insights] apply flow failed:', err);
 			return false;
 		}
@@ -137,10 +142,14 @@ export function renderFixControls(
 	btn.addEventListener('click', (evt) => {
 		evt.preventDefault();
 		evt.stopPropagation();
+		submitGuidance.disabled = true;
 		setBusy(btn, hasFix ? 'Applying…' : 'Generating fix…');
 		caret.disabled = true;
 		void runFlow().then((ok) => {
-			if (!ok) restoreBtn(true);
+			if (!ok && !disposed) {
+				restoreBtn(true);
+				submitGuidance.disabled = false;
+			}
 		});
 	});
 
@@ -148,11 +157,12 @@ export function renderFixControls(
 		evt.preventDefault();
 		evt.stopPropagation();
 		const isOpen = !guidancePane.hasClass('is-hidden');
+		caret.setAttribute('aria-expanded', String(!isOpen));
 		if (isOpen) {
 			guidancePane.addClass('is-hidden');
 		} else {
 			guidancePane.removeClass('is-hidden');
-			setTimeout(() => guidanceInput.focus(), 0);
+			guidanceInput.focus();
 		}
 	});
 
@@ -168,7 +178,7 @@ export function renderFixControls(
 		btn.disabled = true;
 		caret.disabled = true;
 		void runFlow(guidance).then((ok) => {
-			if (!ok) {
+			if (!ok && !disposed) {
 				restoreSubmit(true);
 				btn.disabled = false;
 				caret.disabled = false;

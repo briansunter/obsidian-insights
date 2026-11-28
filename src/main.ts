@@ -17,6 +17,8 @@ export default class InsightsPlugin extends Plugin {
 	// category maps are copied (not aliased), so in-memory edits to this.settings
 	// can never leak into it. Written only by loadSettings and a successful save.
 	private lastPersistedSettings!: InsightsSettings;
+	private saveQueue = Promise.resolve();
+	private saveRevision = 0;
 	store!: InsightsStore;
 	runner!: InsightsRunner;
 	watcher!: EditorWatcher;
@@ -43,6 +45,7 @@ export default class InsightsPlugin extends Plugin {
 		this.watcher = new EditorWatcher({
 			app: this.app,
 			getSettings: () => this.settings,
+			onLeaveNote: () => this.runner.loadForActiveNote(),
 			onTrigger: (reason) => {
 				if (reason === 'leaf-change') {
 					this.runner.loadForActiveNote();
@@ -140,24 +143,22 @@ export default class InsightsPlugin extends Plugin {
 		this.lastPersistedSettings = this.snapshotSettings(this.settings);
 	}
 
-	async saveSettings(): Promise<void> {
-		try {
-			await this.saveData(this.settings);
-		} catch (err) {
-			// saveData rejected, so nothing reached disk. Roll the in-memory
-			// settings back to the last successfully persisted state and refresh
-			// once so an open sidebar observes the revert — then rethrow so
-			// callers (settings tab, togglePause) see the failure. The failed
-			// candidate must not survive in this.settings.
-			this.settings = this.snapshotSettings(this.lastPersistedSettings);
-			this.store?.refresh();
-			throw err;
-		}
-		// Success: the candidate just persisted becomes the new rollback point,
-		// and one refresh makes the saved provider/model/auto-run/max-insights/
-		// footer visible in an open sidebar without waiting for the next run.
-		this.lastPersistedSettings = this.snapshotSettings(this.settings);
-		this.store?.refresh();
+	saveSettings(): Promise<void> {
+		const candidate = this.snapshotSettings(this.settings);
+		const revision = ++this.saveRevision;
+		const write = this.saveQueue.then(async () => {
+			try {
+				await this.saveData(candidate);
+				this.lastPersistedSettings = candidate;
+			} catch (err) {
+				if (revision === this.saveRevision) this.settings = this.snapshotSettings(this.lastPersistedSettings);
+				throw err;
+			} finally {
+				this.store?.refresh();
+			}
+		});
+		this.saveQueue = write.catch(() => {});
+		return write;
 	}
 
 	/**
@@ -184,7 +185,12 @@ export default class InsightsPlugin extends Plugin {
 
 	private async togglePause(): Promise<void> {
 		this.settings.paused = !this.settings.paused;
-		await this.saveSettings();
+		try {
+			await this.saveSettings();
+		} catch {
+			new Notice('Could not save the pause setting.');
+			return;
+		}
 		new Notice(`Insights: ${this.settings.paused ? 'paused' : 'resumed'}.`);
 	}
 
@@ -227,6 +233,7 @@ export default class InsightsPlugin extends Plugin {
 
 	private async activateView(): Promise<void> {
 		const { workspace } = this.app;
+		this.runner.loadForActiveNote();
 		const existing = workspace.getLeavesOfType(INSIGHTS_VIEW_TYPE);
 		if (existing.length > 0) {
 			await workspace.revealLeaf(existing[0]!);

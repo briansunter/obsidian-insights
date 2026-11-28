@@ -1,10 +1,10 @@
 import { ItemView, Notice, type WorkspaceLeaf } from 'obsidian';
-import type { InsightCategory, RunMode } from '../types';
+import type { InsightCategory } from '../types';
 import { ALL_CATEGORIES } from '../types';
 import type { InsightsStore, InsightsState } from '../runner/InsightsStore';
 import type { InsightsRunner } from '../runner/InsightsRunner';
 import type { InsightsSettings } from '../settings';
-import { renderInsightsBody } from './insightsBody';
+import { InsightsBody } from './insightsBody';
 import { renderThinkingPanel } from './ThinkingPanel';
 import { CATEGORY_LABELS } from './labels';
 import { debounce } from '../util/debounce';
@@ -29,13 +29,12 @@ export class InsightsView extends ItemView {
 	private unsubscribe: (() => void) | null = null;
 	private filter: Record<InsightCategory, boolean>;
 	private thinkingExpanded = false;
+	private guidancePending = false;
 
+	private noteEl!: HTMLElement;
 	private statusEl!: HTMLElement;
-	private statusDot!: HTMLElement;
-	private backendBadge!: HTMLElement;
-	private modeBadge!: HTMLElement;
 	private thinkingEl!: HTMLElement;
-	private bodyEl!: HTMLElement;
+	private body!: InsightsBody;
 	private footerEl!: HTMLElement;
 	private chipsEl!: HTMLElement;
 	private guidanceEl!: HTMLTextAreaElement;
@@ -47,7 +46,6 @@ export class InsightsView extends ItemView {
 	private lastBodySig = '';
 	// Timer for clearing isNew/isUpdated transient flags after a short delay.
 	private clearFlagsTimer: ReturnType<typeof setTimeout> | null = null;
-	private cardHandles = new Set<() => void>();
 
 	constructor(leaf: WorkspaceLeaf, deps: InsightsViewDeps) {
 		super(leaf);
@@ -56,8 +54,8 @@ export class InsightsView extends ItemView {
 			ALL_CATEGORIES.map((c) => [c, true]),
 		) as Record<InsightCategory, boolean>;
 		this.debouncedSaveGuidance = debounce((value: string) => {
-			const settings = this.deps.getSettings();
-			settings.defaultGuidance = value;
+			this.guidancePending = false;
+			this.deps.getSettings().defaultGuidance = value;
 			void this.persistSettings();
 		}, 500);
 	}
@@ -75,20 +73,22 @@ export class InsightsView extends ItemView {
 	}
 
 	async onOpen(): Promise<void> {
-		const root = this.containerEl.children[1] as HTMLElement;
+		const root = this.contentEl;
 		root.empty();
 		root.addClass('insights-root');
 
 		this.renderHeader(root);
+		this.thinkingExpanded = this.deps.getSettings().showThinking;
 		this.thinkingEl = root.createDiv();
-		this.bodyEl = root.createDiv({ cls: 'insights-body' });
+		this.body = new InsightsBody(root.createDiv({ cls: 'insights-body' }), {
+			app: this.app, parent: this, getSettings: this.deps.getSettings,
+			onDismiss: (id, path) => this.deps.store.dismissInsight(id, path),
+			resetFilters: () => {
+				for (const category of ALL_CATEGORIES) this.filter[category] = true;
+				this.updateFilters();
+			},
+		});
 		this.footerEl = root.createDiv({ cls: 'insights-footer' });
-
-		// The body DOM above is fresh and empty, but lastBodySig survives onClose()
-		// (only onClose's timer/unsubscribe cleanup runs — the cache is never reset).
-		// Without invalidating it here, an unchanged store state would produce the
-		// same signature and renderBodyIfChanged would skip the initial render,
-		// leaving a reopened sidebar blank until the next state change.
 		this.lastBodySig = '';
 
 		this.unsubscribe = this.deps.store.subscribe((state) => this.render(state));
@@ -97,7 +97,7 @@ export class InsightsView extends ItemView {
 	async onClose(): Promise<void> {
 		// Flush so any pending guidance text is saved rather than discarded.
 		this.debouncedSaveGuidance.flush();
-		this.disposeCardFlows();
+		this.body?.dispose();
 		this.unsubscribe?.();
 		this.unsubscribe = null;
 		if (this.clearFlagsTimer !== null) {
@@ -110,11 +110,9 @@ export class InsightsView extends ItemView {
 		const header = root.createDiv({ cls: 'insights-header' });
 
 		const statusRow = header.createDiv({ cls: 'insights-status-row' });
-		this.statusDot = statusRow.createDiv({ cls: 'insights-status-dot' });
-		this.statusEl = statusRow.createSpan({ cls: 'insights-status-label', text: 'Idle' });
-		this.modeBadge = statusRow.createSpan({ cls: 'insights-mode-badge' });
-		this.backendBadge = statusRow.createSpan({ cls: 'insights-backend-badge' });
-
+		const context = statusRow.createDiv({ cls: 'insights-context' });
+		this.noteEl = context.createEl('h2', { cls: 'insights-note-title' });
+		this.statusEl = context.createEl('span', { cls: 'insights-status-label', attr: { role: 'status' } });
 		this.pauseBtn = statusRow.createEl('button', {
 			cls: 'insights-pause-btn',
 			text: 'Pause',
@@ -124,16 +122,19 @@ export class InsightsView extends ItemView {
 		});
 
 		this.regenBtn = statusRow.createEl('button', {
-			cls: 'insights-regen-btn',
+			cls: 'insights-regen-btn mod-cta',
 			text: 'Generate',
 		});
 		this.regenBtn.addEventListener('click', () => {
+			this.debouncedSaveGuidance.flush();
 			void this.deps.runner.run({ force: true, reason: 'manual' });
 		});
 
-		const guidanceWrap = header.createDiv({ cls: 'insights-guidance' });
-		guidanceWrap.createEl('label', { text: 'Guidance', cls: 'insights-guidance-label' });
-		this.guidanceEl = guidanceWrap.createEl('textarea', {
+		const options = header.createEl('details', { cls: 'insights-options' });
+		options.createEl('summary', { text: 'Guidance and filters' });
+		const guidanceWrap = options.createDiv({ cls: 'insights-guidance' });
+		const guidanceLabel = guidanceWrap.createEl('label', { text: 'Writing guidance', cls: 'insights-guidance-label' });
+		this.guidanceEl = guidanceLabel.createEl('textarea', {
 			cls: 'insights-guidance-input',
 			attr: {
 				placeholder: 'e.g. focus on technical accuracy, push back on weak claims',
@@ -142,29 +143,35 @@ export class InsightsView extends ItemView {
 		});
 		this.guidanceEl.value = this.deps.getSettings().defaultGuidance ?? '';
 		this.guidanceEl.addEventListener('input', () => {
+			this.guidancePending = true;
 			this.debouncedSaveGuidance(this.guidanceEl.value);
 		});
 
-		this.chipsEl = header.createDiv({ cls: 'insights-chips' });
+		this.chipsEl = options.createDiv({ cls: 'insights-chips' });
 		for (const category of ALL_CATEGORIES) {
 			const chip = this.chipsEl.createEl('button', {
 				cls: 'insights-chip insights-chip--toggle',
 				text: CATEGORY_LABELS[category],
 			});
 			chip.dataset.category = category;
-			chip.dataset.active = 'true';
+			chip.setAttribute('aria-pressed', String(this.filter[category]));
 			chip.addEventListener('click', () => {
 				this.filter[category] = !this.filter[category];
-				chip.dataset.active = String(this.filter[category]);
-				const state = this.deps.store.getState();
-				// Force body rebuild by clearing the cached signature when the filter changes.
-				this.lastBodySig = '';
-				this.renderBody(state);
+				this.updateFilters();
 			});
 		}
 	}
 
+	private updateFilters(): void {
+		for (const chip of Array.from(this.chipsEl.querySelectorAll('button'))) {
+			chip.setAttribute('aria-pressed', String(this.filter[chip.dataset.category as InsightCategory]));
+		}
+		this.renderBodyIfChanged(this.deps.store.getState());
+	}
+
 	private render(state: InsightsState): void {
+		const guidance = this.deps.getSettings().defaultGuidance;
+		if (!this.guidancePending && this.guidanceEl.value !== guidance) this.guidanceEl.value = guidance;
 		this.renderStatus(state);
 		this.renderThinking(state);
 		this.renderBodyIfChanged(state);
@@ -173,57 +180,27 @@ export class InsightsView extends ItemView {
 
 	private renderStatus(state: InsightsState): void {
 		const paused = this.deps.getSettings().paused;
-		this.statusDot.removeClass('is-idle', 'is-busy', 'is-error', 'is-paused');
-		if (paused && state.status.kind !== 'generating') {
-			this.statusDot.addClass('is-paused');
-			this.statusEl.setText('Paused');
-		} else {
-			switch (state.status.kind) {
-				case 'idle':
-					this.statusDot.addClass('is-idle');
-					this.statusEl.setText('Idle');
-					break;
-				case 'generating':
-					this.statusDot.addClass('is-busy');
-					this.statusEl.setText(labelForMode(state.status.mode));
-					break;
-				case 'error':
-					this.statusDot.addClass('is-error');
-					this.statusEl.setText(`Error: ${state.status.message}`);
-					break;
-				case 'aborted':
-					this.statusDot.addClass('is-idle');
-					this.statusEl.setText('Aborted');
-					break;
-			}
-		}
+		const name = state.notePath?.split('/').pop()?.replace(/\.md$/i, '');
+		this.noteEl.setText(name || 'Insights');
+		this.noteEl.title = state.notePath ?? '';
+		const status = state.status;
+		const labels = { idle: 'Ready', generating: 'Generating…', error: 'Generation failed', aborted: 'Cancelled' };
+		const label = status.kind === 'idle' && paused ? 'Auto-run paused' : labels[status.kind];
+		if (this.statusEl.textContent !== label) this.statusEl.setText(label);
+		this.statusEl.dataset.status = status.kind;
 
 		const isGenerating = state.status.kind === 'generating';
 		const hasInsights = state.insights.length > 0;
 		this.regenBtn.setText(isGenerating ? 'Generating…' : hasInsights ? 'Regenerate' : 'Generate');
 		this.regenBtn.disabled = isGenerating;
 
+		this.pauseBtn.hidden = !this.deps.getSettings().autoRun;
 		this.pauseBtn.setText(paused ? 'Resume' : 'Pause');
 		this.pauseBtn.toggleClass('is-paused', paused);
 		this.pauseBtn.setAttr(
 			'aria-label',
 			paused ? 'Resume insight generation' : 'Pause insight generation',
 		);
-
-		this.modeBadge.removeClass('is-hidden');
-		if (state.lastMode) {
-			this.modeBadge.setText(labelForMode(state.lastMode));
-			this.modeBadge.dataset.mode = state.lastMode;
-		} else {
-			this.modeBadge.addClass('is-hidden');
-		}
-
-		if (state.searchBackend) {
-			this.backendBadge.setText(`search: ${state.searchBackend}`);
-			this.backendBadge.removeClass('is-hidden');
-		} else {
-			this.backendBadge.addClass('is-hidden');
-		}
 	}
 
 	private renderThinking(state: InsightsState): void {
@@ -242,20 +219,11 @@ export class InsightsView extends ItemView {
 		);
 	}
 
-	/**
-	 * Delegates to {@link buildBodySignature}; see that helper for which fields
-	 * participate. Skipping rebuilds on an unchanged signature avoids DOM thrash
-	 * during streaming thinking steps.
-	 */
-	private bodySignature(state: InsightsState): string {
-		return buildBodySignature(state, this.filter, this.deps.getSettings());
-	}
-
 	private renderBodyIfChanged(state: InsightsState): void {
-		const sig = this.bodySignature(state);
+		const sig = buildBodySignature(state, this.filter, this.deps.getSettings());
 		if (sig === this.lastBodySig) return;
 		this.lastBodySig = sig;
-		this.renderBody(state);
+		this.body.render(state, this.filter);
 		this.scheduleTransientFlagClear(state);
 	}
 
@@ -277,29 +245,14 @@ export class InsightsView extends ItemView {
 		}, 2000);
 	}
 
-	private renderBody(state: InsightsState): void {
-		this.disposeCardFlows();
-		const handles = renderInsightsBody({
-			bodyEl: this.bodyEl,
-			state,
-			filter: this.filter,
-			settings: this.deps.getSettings(),
-			app: this.app,
-			parent: this,
-			getSettings: this.deps.getSettings,
-			onDismiss: (id) => this.deps.store.dismissInsight(id),
-			onApplied: (id) => this.deps.store.dismissInsight(id),
-		});
-		for (const handle of handles) this.cardHandles.add(() => handle.dispose());
-	}
-
 	private renderFooter(state: InsightsState): void {
 		this.footerEl.empty();
 		const parts: string[] = [];
-		if (state.lastMode) parts.push(`mode: ${state.lastMode}`);
+		if (state.lastMode) parts.push({ full: 'Full run', revise: 'Revision', 'reanchor-only': 'Anchors refreshed' }[state.lastMode]);
 		if (state.model) parts.push(state.model);
 		if (state.lastLatencyMs != null) parts.push(`${(state.lastLatencyMs / 1000).toFixed(1)}s`);
-		if (state.notePath) parts.push(state.notePath);
+		if (state.searchBackend) parts.push(`${state.searchBackend} search`);
+		this.footerEl.hidden = parts.length === 0;
 		this.footerEl.setText(parts.join(' · '));
 	}
 
@@ -316,22 +269,9 @@ export class InsightsView extends ItemView {
 		} catch (err) {
 			console.error('[insights] settings save failed:', err);
 			new Notice('Insights: settings could not be saved; changes were reverted.');
-			if (this.guidanceEl) {
+			if (!this.guidancePending && this.guidanceEl) {
 				this.guidanceEl.value = this.deps.getSettings().defaultGuidance ?? '';
 			}
 		}
-	}
-
-	private disposeCardFlows(): void {
-		for (const dispose of this.cardHandles) dispose();
-		this.cardHandles.clear();
-	}
-}
-
-function labelForMode(mode: RunMode): string {
-	switch (mode) {
-		case 'full': return 'Full regenerate';
-		case 'revise': return 'Incremental';
-		case 'reanchor-only': return 'Re-anchor';
 	}
 }

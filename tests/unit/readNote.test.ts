@@ -27,6 +27,13 @@ async function exec(app: App, args: { path: string; from?: number; to?: number }
 }
 
 describe('readNote cancellation', () => {
+	it('leaves non-Markdown attachments unread', async () => {
+		const cachedRead = vi.fn(async () => '');
+		const result = await exec(makeApp(new TFile('chart.pdf'), cachedRead), { path: 'chart.pdf' });
+		expect(result.ok).toBe(false);
+		expect(cachedRead).not.toHaveBeenCalled();
+	});
+
 	it('rejects with an AbortError when already aborted, without reading the vault', async () => {
 		const controller = new AbortController();
 		controller.abort();

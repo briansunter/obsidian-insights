@@ -39,13 +39,6 @@ export async function jumpToPath(
 			const leaf = app.workspace.getLeaf(false);
 			await leaf.openFile(file);
 			view = leaf.view instanceof MarkdownView ? leaf.view : null;
-		} else {
-			await app.workspace.openLinkText(path, '', false);
-			// Only accept the active view when it is actually the requested note —
-			// never an arbitrary MarkdownView, which could be a different file left
-			// focused after the open failed or opened the wrong thing.
-			const active = app.workspace.getActiveViewOfType(MarkdownView);
-			view = active && active.file?.path === path ? active : null;
 		}
 	}
 
@@ -57,6 +50,6 @@ export async function jumpToPath(
 	await ensureSourceMode(view);
 
 	requestAnimationFrame(() => {
-		if (view) selectAndScroll(view, fromOneIndexed, toOneIndexed);
+		if (view?.file?.path === path) selectAndScroll(view, fromOneIndexed, toOneIndexed);
 	});
 }

@@ -450,4 +450,14 @@ describe('InsightsStore', () => {
 			}
 		});
 	});
+
+	it('remembers dismissals for the originating note, including a cross-note apply', () => {
+		store.clearForNote('draft.md');
+		store.clearForNote('reference.md');
+		store.dismissInsight('applied', 'draft.md');
+		expect(store.getState().dismissedIds.size).toBe(0);
+		store.clearForNote('draft.md');
+		store.replaceInsights([makeInsight('applied')], 'draft.md', 'model', 'full');
+		expect(store.getState().insights).toEqual([]);
+	});
 });

@@ -1,6 +1,5 @@
 import type { InsightsSettings } from '../settings';
-import type { RunMode } from '../types';
-import { diff, estimateTokens, formatHunksForPrompt } from '../util/textDiff';
+import { diff, estimateTokens, formatHunksForPrompt, type DiffHunk } from '../util/textDiff';
 import type { ReanchorResult } from './reanchor';
 import type { RunSnapshot } from './runnerTypes';
 import { hunksCoveredByRanges } from './runnerPredicates';
@@ -13,10 +12,9 @@ export interface RunModeOptions {
 	force: boolean;
 }
 
-export interface RunModeDecision {
-	mode: RunMode;
-	reason: string;
-}
+export type RunModeDecision =
+	| { mode: 'full' | 'reanchor-only'; reason: string }
+	| { mode: 'revise'; reason: string; hunks: DiffHunk[] };
 
 export function decideRunMode(opts: RunModeOptions): RunModeDecision {
 	const { text, snapshot, reanchored, settings, force } = opts;
@@ -52,12 +50,16 @@ export function decideRunMode(opts: RunModeOptions): RunModeDecision {
 		maxChars: settings.maxDiffTokens * 4,
 	});
 	const diffTokens = estimateTokens(formatted.text);
+	if (formatted.truncatedHunks > 0) {
+		return { mode: 'full', reason: 'diff exceeds the revision budget' };
+	}
 	if (diffTokens > settings.maxDiffTokens) {
 		return { mode: 'full', reason: `diff too large (~${diffTokens} tokens > ${settings.maxDiffTokens})` };
 	}
 
 	return {
 		mode: 'revise',
+		hunks,
 		reason: `${reanchored.staleIds.size} stale, ${reanchored.driftedIds.size} drifted, ${hunks.length} hunks`,
 	};
 }

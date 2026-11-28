@@ -95,4 +95,35 @@ describe('InsightsPlugin.saveSettings transactional persistence', () => {
 		expect(saveData).toHaveBeenCalledTimes(1);
 		expect(refreshSpy).toHaveBeenCalledTimes(1);
 	});
+
+	it('serializes independent snapshots and rolls back to the last completed write', async () => {
+		const plugin = await makePlugin();
+		let release!: () => void;
+		const firstWrite = new Promise<void>((resolve) => { release = resolve; });
+		const save = stubSaveData(plugin, async () => {});
+		save.mockImplementationOnce(() => firstWrite).mockRejectedValueOnce(new Error('disk full'));
+		plugin.settings.categoryTargets.improvement = 3;
+		const first = plugin.saveSettings();
+		plugin.settings.categoryTargets.improvement = 4;
+		const second = plugin.saveSettings();
+		await Promise.resolve();
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(save.mock.calls[0]?.[0]).toMatchObject({ categoryTargets: { improvement: 3 } });
+		release();
+		await first;
+		await expect(second).rejects.toThrow('disk full');
+		expect(plugin.settings.categoryTargets.improvement).toBe(3);
+	});
+
+	it('keeps newer edits queued behind a failed save', async () => {
+		const plugin = await makePlugin();
+		stubSaveData(plugin, async () => {}).mockRejectedValueOnce(new Error('write failed'));
+		plugin.settings.defaultGuidance = 'first';
+		const first = plugin.saveSettings();
+		plugin.settings.defaultGuidance = 'second';
+		const second = plugin.saveSettings();
+		await expect(first).rejects.toThrow('write failed');
+		await second;
+		expect(plugin.settings.defaultGuidance).toBe('second');
+	});
 });

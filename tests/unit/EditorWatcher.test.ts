@@ -36,7 +36,7 @@ interface MockWorkspace {
 	setActiveView(view: MarkdownView | null): void;
 }
 
-function makeHarness(settings: InsightsSettings = DEFAULT_SETTINGS): Harness {
+function makeHarness(settings: InsightsSettings = { ...DEFAULT_SETTINGS, autoRun: true }): Harness {
 	const app = new App();
 	const reasons: Reason[] = [];
 	const watcher = new EditorWatcher({
@@ -165,7 +165,7 @@ describe('EditorWatcher cancels a pending edit on a non-Markdown leaf', () => {
 
 	it('drops a scheduled edit debounce when focus leaves for a non-note leaf', () => {
 		// Keep the debounce window short and explicit for the fake clock.
-		const settings: InsightsSettings = { ...DEFAULT_SETTINGS, debounceMs: 1000 };
+		const settings: InsightsSettings = { ...DEFAULT_SETTINGS, autoRun: true, debounceMs: 1000 };
 		const harness = makeHarness(settings);
 		const ws = harness.app.workspace as unknown as MockWorkspace;
 
@@ -175,16 +175,16 @@ describe('EditorWatcher cancels a pending edit on a non-Markdown leaf', () => {
 
 		// editor-change schedules a debounced 'edit' trigger (not fired yet).
 		ws.emit('editor-change', {}, { file: view.file });
-		expect(harness.reasons).toEqual([]);
+		expect(harness.reasons).toEqual(['leaf-change']);
 
 		// Leaving for a non-Markdown leaf cancels the pending debounce and must
 		// not itself trigger.
 		ws.emit('active-leaf-change', nonMarkdownLeaf());
-		expect(harness.reasons).toEqual([]);
+		expect(harness.reasons).toEqual(['leaf-change']);
 
 		// Past the debounce window: the cancelled edit never fires.
 		vi.advanceTimersByTime(settings.debounceMs + 1);
-		expect(harness.reasons).toEqual([]);
+		expect(harness.reasons).toEqual(['leaf-change']);
 
 		harness.watcher.stop();
 	});
@@ -201,20 +201,19 @@ describe('EditorWatcher start() is idempotent', () => {
 		const ws = app.workspace as unknown as MockWorkspace;
 		const onSpy = vi.spyOn(ws, 'on');
 
-		// First start() registers exactly two listeners (editor-change +
-		// active-leaf-change).
+		// Track edits, leaf switches, and files opened in an existing leaf.
 		watcher.start();
-		expect(onSpy).toHaveBeenCalledTimes(2);
+		expect(onSpy).toHaveBeenCalledTimes(3);
 
 		// Redundant start() calls must NOT stack additional listeners.
 		watcher.start();
 		watcher.start();
-		expect(onSpy).toHaveBeenCalledTimes(2);
+		expect(onSpy).toHaveBeenCalledTimes(3);
 
 		// After a stop(), start() may re-arm both listeners once more.
 		watcher.stop();
 		watcher.start();
-		expect(onSpy).toHaveBeenCalledTimes(4);
+		expect(onSpy).toHaveBeenCalledTimes(6);
 
 		watcher.stop();
 	});
@@ -281,5 +280,27 @@ describe('EditorWatcher stop()/start() resets the note baseline', () => {
 		harness.watcher.start();
 		ws.emit('active-leaf-change', markdownLeaf('a.md'));
 		expect(harness.reasons).toEqual(['leaf-change', 'leaf-change']);
+	});
+
+	it('waits for typing to stop and ignores edits from another pane', () => {
+		vi.useFakeTimers();
+		try {
+			const ws = harness.app.workspace as unknown as MockWorkspace;
+			const view = makeMarkdownView('a.md', 'x'.repeat(150));
+			ws.setActiveView(view);
+			ws.emit('editor-change', {}, { file: new TFile('other.md') });
+			vi.advanceTimersByTime(DEFAULT_SETTINGS.debounceMs);
+			expect(harness.reasons).toEqual([]);
+			ws.emit('editor-change', {}, { file: view.file });
+			vi.advanceTimersByTime(DEFAULT_SETTINGS.debounceMs - 1);
+			view.editor.getValue = () => 'x'.repeat(151);
+			ws.emit('editor-change', {}, { file: view.file });
+			vi.advanceTimersByTime(1);
+			expect(harness.reasons).toEqual(['leaf-change']);
+			vi.advanceTimersByTime(DEFAULT_SETTINGS.debounceMs);
+			expect(harness.reasons).toEqual(['leaf-change', 'edit']);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

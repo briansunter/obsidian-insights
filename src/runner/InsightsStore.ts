@@ -31,6 +31,7 @@ export class InsightsStore {
 		model: null,
 		thinking: [],
 	};
+	private dismissals = new Map<string, Set<string>>();
 	private listeners = new Set<Listener>();
 
 	getState(): InsightsState {
@@ -143,14 +144,14 @@ export class InsightsStore {
 		});
 	}
 
-	clearForNote(notePath: string): void {
+	clearForNote(notePath: string | null): void {
 		if (this.state.notePath === notePath) return;
 		this.update({
 			notePath,
 			insights: [],
 			status: { kind: 'idle' },
 			thinking: [],
-			dismissedIds: new Set<string>(),
+			dismissedIds: (notePath && this.dismissals.get(notePath)) || new Set<string>(),
 			// Metadata from the previous note must not leak into the new one —
 			// otherwise the sidebar footer and mode badge show stale values.
 			lastRunAt: null,
@@ -161,9 +162,11 @@ export class InsightsStore {
 		});
 	}
 
-	dismissInsight(id: string): void {
-		const dismissed = new Set(this.state.dismissedIds);
+	dismissInsight(id: string, notePath = this.state.notePath): void {
+		const dismissed = new Set(notePath ? this.dismissals.get(notePath) : this.state.dismissedIds);
 		dismissed.add(id);
+		if (notePath) this.dismissals.set(notePath, dismissed);
+		if (this.state.notePath !== notePath) return;
 		this.update({
 			dismissedIds: dismissed,
 			insights: this.state.insights.filter((i) => i.id !== id),

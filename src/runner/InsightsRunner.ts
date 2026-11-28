@@ -1,11 +1,10 @@
 import { MarkdownView, type App } from 'obsidian';
-import type { Insight, ReviseOps, RunMode, RunRequest, ThinkingStep } from '../types';
+import type { Insight, ReviseOps, RunRequest, ThinkingStep } from '../types';
 import { ALL_CATEGORIES } from '../types';
 import type { InsightsSettings } from '../settings';
 import { AgentClient } from '../agent/AgentClient';
 import { preferredMarkdownView } from '../ui/markdownView';
 import { reanchor, type ReanchorResult } from './reanchor';
-import { diff } from '../util/textDiff';
 import { InsightsStore } from './InsightsStore';
 import {
 	hunksCoveredByRanges,
@@ -70,7 +69,7 @@ export class InsightsRunner {
 		const settings = getSettings();
 		const force = !!opts.force;
 
-		if (settings.paused && !force) return;
+		if (!force && (settings.paused || (opts.reason === 'edit' && !settings.autoRun))) return;
 
 		const view = this.findTargetMarkdownView();
 		const file = view?.file;
@@ -104,7 +103,7 @@ export class InsightsRunner {
 			? reanchor(snapshot.insights, text, { driftThreshold: settings.driftThreshold })
 			: null;
 
-		const decision = this.decideMode({
+		const decision = decideRunMode({
 			text,
 			snapshot,
 			reanchored,
@@ -113,6 +112,7 @@ export class InsightsRunner {
 		});
 
 		if (decision.mode === 'reanchor-only' && reanchored) {
+			this.abort();
 			store.startRun(file.path, settings.model, 'reanchor-only');
 			store.pushThinkingStep({
 				kind: 'mode',
@@ -180,8 +180,8 @@ export class InsightsRunner {
 		};
 
 		const callbacks = {
-			onSearchBackendChange: (backend: 'qmd' | 'lexical') => store.setSearchBackend(backend),
-			onThinkingStep: (step: ThinkingStep) => store.pushThinkingStep(step),
+			onSearchBackendChange: (backend: 'qmd' | 'lexical') => { if (!controller.signal.aborted) store.setSearchBackend(backend); },
+			onThinkingStep: (step: ThinkingStep) => { if (!controller.signal.aborted) store.pushThinkingStep(step); },
 			onSubmitFull: (insights: Insight[]) => {
 				if (runCtx.mode !== 'full') return;
 				const enriched = this.attachAnchors(insights, text);
@@ -233,14 +233,13 @@ export class InsightsRunner {
 					callbacks,
 				});
 			} else if (decision.mode === 'revise' && reanchored) {
-				const hunks = diff(snapshot?.text ?? '', text);
 				await this.agent.run({
 					mode: 'revise',
 					app,
 					settings,
 					request,
 					existing: reanchored.insights,
-					hunks,
+					hunks: decision.hunks,
 					staleIds: reanchored.staleIds,
 					driftedIds: reanchored.driftedIds,
 					signal: controller.signal,
@@ -282,18 +281,15 @@ export class InsightsRunner {
 	}
 
 	loadForActiveNote(): void {
-		// The active leaf changed: any in-flight run belongs to a previous note
-		// and must not be allowed to reach the store/sidebar. Cancel it before
-		// loading state for the newly active note. The commit guards in
-		// commitFull/commitRevise provide defense-in-depth if this abort races
-		// an already-dispatched callback.
-		this.abort();
-		const { app, store, getSettings } = this.deps;
+		const { store, getSettings } = this.deps;
 		const settings = getSettings();
-		const view = app.workspace.getActiveViewOfType(MarkdownView);
+		const view = this.findTargetMarkdownView();
 		const file = view?.file;
+		// Returning focus from the sidebar to its editor is still the same run.
+		if (this.currentController && file && store.getState().notePath === file.path) return;
+		this.abort();
+		store.clearForNote(file?.path ?? null);
 		if (!view || !file) return;
-		store.clearForNote(file.path);
 
 		const snapshot = this.snapshotByPath.get(file.path);
 		if (!snapshot) return;
@@ -307,27 +303,12 @@ export class InsightsRunner {
 		const reanchored = reanchor(snapshot.insights, text, {
 			driftThreshold: settings.driftThreshold,
 		});
-		this.snapshotByPath.set(file.path, {
-			text,
-			insights: reanchored.insights,
-			lastRunAt: Date.now(),
-			lastMode: 'reanchor-only',
-		});
+		// Merely viewing the note must not advance the diff baseline for its next run.
 		store.replaceInsights(reanchored.insights, file.path, settings.model, 'reanchor-only');
 	}
 
 	resetSearchBackend(): void {
 		this.agent.resetSearchBackend();
-	}
-
-	private decideMode(opts: {
-		text: string;
-		snapshot: RunSnapshot | null;
-		reanchored: ReanchorResult | null;
-		settings: InsightsSettings;
-		force: boolean;
-	}): { mode: RunMode; reason: string } {
-		return decideRunMode(opts);
 	}
 
 	private attachAnchors(insights: Insight[], noteText: string): Insight[] {

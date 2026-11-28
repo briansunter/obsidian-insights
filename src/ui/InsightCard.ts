@@ -4,7 +4,6 @@ import type { InsightsSettings } from '../settings';
 import { jumpToPath } from './jumpTo';
 import { renderFixControls } from './InsightFixControls';
 import { preferredMarkdownView } from './markdownView';
-import { CATEGORY_LABELS } from './labels';
 export type { InsightCardHandle } from './InsightFixControls';
 import type { InsightCardHandle } from './InsightFixControls';
 
@@ -28,10 +27,7 @@ export function renderInsightCard(container: HTMLElement, opts: InsightCardOptio
 	if (insight.stale) card.addClass('is-stale');
 
 	const header = card.createDiv({ cls: 'insights-card__header' });
-	header.createSpan({
-		cls: `insights-chip insights-chip--${insight.category}`,
-		text: CATEGORY_LABELS[insight.category],
-	});
+	header.createEl('h4', { cls: 'insights-card__title', text: insight.title });
 
 	const meta = header.createDiv({ cls: 'insights-card__meta' });
 	if (insight.anchorDriftScore > 0.2 && !insight.stale) {
@@ -44,11 +40,12 @@ export function renderInsightCard(container: HTMLElement, opts: InsightCardOptio
 	meta.createSpan({
 		cls: 'insights-card__confidence',
 		text: `${Math.round(insight.confidence * 100)}%`,
+		attr: { title: 'Model confidence' },
 	});
 	const dismissBtn = meta.createEl('button', {
 		cls: 'insights-card__dismiss',
 		text: '✕',
-		attr: { title: 'dismiss this insight' },
+		attr: { title: 'Dismiss insight', 'aria-label': `Dismiss ${insight.title}` },
 	});
 	dismissBtn.addEventListener('click', (evt) => {
 		evt.preventDefault();
@@ -56,97 +53,35 @@ export function renderInsightCard(container: HTMLElement, opts: InsightCardOptio
 		onDismiss(insight.id);
 	});
 
-	card.createDiv({ cls: 'insights-card__title', text: insight.title });
 
 	const body = card.createDiv({ cls: 'insights-card__body' });
-	void MarkdownRenderer.render(app, insight.body, body, notePath ?? '', parent);
+	const markdown = parent.addChild(new Component());
+	void MarkdownRenderer.render(app, insight.body, body, notePath ?? '', markdown).catch(() => body.setText(insight.body));
 
 	const actions = card.createDiv({ cls: 'insights-card__actions' });
 
+	const src = insight.source;
+	const path = src.kind === 'vault-note' ? src.path : notePath ?? preferredMarkdownView(app)?.file?.path;
+	const target = src.kind === 'vault-note' ? app.vault.getAbstractFileByPath(src.path) : null;
+	const available = !!path && (src.kind === 'current-note' || (target instanceof TFile && target.extension.toLowerCase() === 'md'));
+	const name = src.kind === 'current-note' ? 'this note' : src.path;
+	const range = src.from === src.to ? `L${src.from}` : `L${src.from}–${src.to}`;
 	const citeBtn = actions.createEl('button', {
 		cls: 'insights-card__cite-btn',
-		text: citationLabel(app, insight, notePath),
+		text: available ? `↪ ${name} · ${range}` : `Source unavailable · ${name}`,
 	});
-	citeBtn.addEventListener('click', (evt) => {
-		evt.preventDefault();
-		void jumpFromInsight(app, insight, notePath);
-	});
-
-	const editPath = resolveEffectivePath(app, insight, notePath);
-	if (editPath) {
-		return renderFixControls(card, actions, {
-			insight,
-			app,
-			editPath,
-			currentNotePath: notePath,
-			getSettings,
-			onApplied,
-		});
+	citeBtn.disabled = !available;
+	if (available && path) {
+		citeBtn.addEventListener('click', () => { void jumpToPath(app, path, src.from, src.to); });
 	}
-	return { dispose: () => {} };
-}
 
-function resolveEffectivePath(
-	app: App,
-	insight: Insight,
-	currentNotePath: string | null,
-): string | null {
-	const fallback = currentNotePath && currentNotePath.length > 0 ? currentNotePath : preferredMarkdownPath(app);
-	const src = insight.source;
-	if (src.kind === 'current-note') return fallback;
-	if (!src.path || src.path.length === 0) return fallback;
-	if (isPlaceholderPath(src.path)) return fallback;
-	const file = app.vault.getAbstractFileByPath(src.path);
-	if (!(file instanceof TFile)) return fallback;
-	return src.path;
-}
-
-function isPlaceholderPath(path: string): boolean {
-	const stripped = path.trim().replace(/\.md$/, '').toLowerCase();
-	return (
-		stripped === 'current-note' ||
-		stripped === 'current_note' ||
-		stripped === 'currentnote' ||
-		stripped === 'this-note' ||
-		stripped === 'this_note' ||
-		stripped === 'thisnote' ||
-		stripped === 'active-note' ||
-		stripped === 'activenote' ||
-		stripped === 'note'
-	);
-}
-
-function preferredMarkdownPath(app: App): string | null {
-	// The current-note fallback when no explicit path is in play: the note the
-	// user is acting on (focused, else root-split most-recent, else the active
-	// editor file), never an arbitrary background leaf.
-	return preferredMarkdownView(app)?.file?.path ?? null;
-}
-
-
-function citationLabel(app: App, insight: Insight, currentNotePath: string | null): string {
-	const range =
-		insight.source.from === insight.source.to
-			? `L${insight.source.from}`
-			: `L${insight.source.from}–${insight.source.to}`;
-	const effective = resolveEffectivePath(app, insight, currentNotePath);
-	if (!effective) return `↪ ? · ${range}`;
-	const isCurrent =
-		effective === currentNotePath ||
-		(currentNotePath === null && effective === preferredMarkdownPath(app));
-	if (isCurrent) return `↪ this note · ${range}`;
-	return `↪ ${effective} · ${range}`;
-}
-
-async function jumpFromInsight(
-	app: App,
-	insight: Insight,
-	currentNotePath: string | null,
-): Promise<void> {
-	const path = resolveEffectivePath(app, insight, currentNotePath);
-	if (!path) {
-		console.warn('[insights] jump: no path resolved for insight', insight);
-		return;
-	}
-	await jumpToPath(app, path, insight.source.from, insight.source.to);
+	const fixes = available && path && !insight.stale
+		? renderFixControls(card, actions, { insight, app, editPath: path, currentNotePath: notePath, getSettings, onApplied })
+		: null;
+	return {
+		dispose() {
+			fixes?.dispose();
+			parent.removeChild(markdown);
+		},
+	};
 }
