@@ -37,7 +37,7 @@ interface MockPluginSurface {
 
 function makePlugin(): InsightsPlugin {
 	const app = new App();
-	const plugin = new InsightsPlugin(app as never, { id: 'insights' } as never);
+	const plugin = new InsightsPlugin(app, { id: 'insights' } as never);
 	const mock = plugin as unknown as MockPluginSurface;
 	mock.app = app;
 	// loadData is the only async surface onload awaits; return empty saved data

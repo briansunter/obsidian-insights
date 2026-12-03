@@ -158,7 +158,7 @@ describe('normalizeSettings', () => {
 		});
 
 		it('qmdEnabled', () => {
-			expect(normalizeSettings({ qmdEnabled: 1 }).qmdEnabled).toBe(true);
+			expect(normalizeSettings({ qmdEnabled: 1 }).qmdEnabled).toBe(false);
 			expect(normalizeSettings({ qmdEnabled: false }).qmdEnabled).toBe(false);
 		});
 

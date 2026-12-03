@@ -10,6 +10,10 @@ Get a second read on a draft while it is open in Obsidian. The sidebar can point
 
 Requires Obsidian 1.7.2 or later on desktop.
 
+Open **Settings → Community plugins → Browse**, search for **Insights**, then choose **Install** and **Enable**. [View the directory listing](https://community.obsidian.md/plugins/writing-insights).
+
+For a manual installation:
+
 1. Download `main.js`, `manifest.json`, and `styles.css` from the [latest release](https://github.com/briansunter/obsidian-insights/releases/latest).
 2. Place all three files in `.obsidian/plugins/writing-insights/` inside your vault.
 3. Reload Obsidian, open **Settings → Community plugins**, and enable **Insights**.
@@ -37,7 +41,7 @@ Provider accounts are separate. Your provider may charge for generation. When yo
 - Obsidian desktop.
 - Node.js 22.13 or newer and Bun for development.
 - An API key for the selected LLM provider.
-- Install the optional `qmd` CLI for semantic vault search. Insights uses local keyword search when QMD is unavailable.
+- Local keyword search is the default. For semantic search, install the optional `qmd` CLI and enable **Use QMD if available** in settings. If Obsidian cannot find the executable, enter its absolute path under **qmd binary path**. Insights starts that executable directly with the query as a separate argument.
 
 ## Development
 

@@ -29,7 +29,7 @@ export function searchVaultQmd(deps: QmdToolDeps) {
 	return tool({
 		description:
 			'Search the user\'s Obsidian vault for notes related to a query. Uses QMD (hybrid BM25 + embeddings) when available, falls back to in-process lexical scoring otherwise. Returns top-N matching notes with line ranges and snippets. Use this before emitting any "connection" or "reference" insight.',
-		parameters: z.object({
+		inputSchema: z.object({
 			query: z.string().min(1).describe('Free-text query, ideally a phrase from the active note.'),
 			limit: z.number().int().positive().max(10).default(5),
 		}),

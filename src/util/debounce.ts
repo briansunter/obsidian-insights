@@ -8,13 +8,13 @@ export function debounce<Args extends unknown[]>(
 	fn: (...args: Args) => void,
 	waitMs: number,
 ): Debounced<Args> {
-	let timer: ReturnType<typeof setTimeout> | null = null;
+	let timer: number | null = null;
 	let lastArgs: Args | null = null;
 
 	const debounced = ((...args: Args) => {
 		lastArgs = args;
-		if (timer !== null) clearTimeout(timer);
-		timer = setTimeout(() => {
+		if (timer !== null) window.clearTimeout(timer);
+		timer = window.setTimeout(() => {
 			timer = null;
 			const a = lastArgs!;
 			lastArgs = null;
@@ -24,7 +24,7 @@ export function debounce<Args extends unknown[]>(
 
 	debounced.cancel = () => {
 		if (timer !== null) {
-			clearTimeout(timer);
+			window.clearTimeout(timer);
 			timer = null;
 		}
 		lastArgs = null;
@@ -32,7 +32,7 @@ export function debounce<Args extends unknown[]>(
 
 	debounced.flush = () => {
 		if (timer !== null) {
-			clearTimeout(timer);
+			window.clearTimeout(timer);
 			timer = null;
 		}
 		if (lastArgs) {

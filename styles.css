@@ -450,7 +450,7 @@
 	border-right: 0;
 }
 .insights-card__fix-caret {
-	padding: 3px 6px !important;
+	padding: 3px 6px;
 	border-top-left-radius: 0;
 	border-bottom-left-radius: 0;
 	min-width: 24px;

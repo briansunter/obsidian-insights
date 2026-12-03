@@ -7,7 +7,7 @@ export function readNote(app: App, signal?: AbortSignal) {
 	return tool({
 		description:
 			'Read a slice of a vault note by 1-indexed line range. Use this to verify the contents of a note returned by search_vault before citing it.',
-		parameters: z.object({
+		inputSchema: z.object({
 			path: z.string().describe('vault-relative markdown path'),
 			from: z.number().int().positive().describe('1-indexed start line').default(1),
 			to: z.number().int().positive().describe('1-indexed end line, inclusive').default(60),

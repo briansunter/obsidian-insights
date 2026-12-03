@@ -1,5 +1,6 @@
-import * as http from 'http';
-import * as https from 'https';
+import { Buffer } from 'node:buffer';
+import * as http from 'node:http';
+import * as https from 'node:https';
 import { createAbortError } from './abort';
 
 const STRIP_REQ_HEADERS = new Set([
@@ -237,7 +238,7 @@ export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promis
 				// Swallow the destroy error when an abort already rejected the promise.
 				if ((err as NodeJS.ErrnoException).code === 'ERR_STREAM_DESTROYED') return;
 				cleanup();
-				reject(err);
+				reject(err instanceof Error ? err : new Error(String(err)));
 			});
 
 			if (signal) {

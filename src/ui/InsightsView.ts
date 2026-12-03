@@ -45,7 +45,7 @@ export class InsightsView extends ItemView {
 	// Body render signature: tracks what was last rendered so we skip unnecessary rebuilds.
 	private lastBodySig = '';
 	// Timer for clearing isNew/isUpdated transient flags after a short delay.
-	private clearFlagsTimer: ReturnType<typeof setTimeout> | null = null;
+	private clearFlagsTimer: number | null = null;
 
 	constructor(leaf: WorkspaceLeaf, deps: InsightsViewDeps) {
 		super(leaf);
@@ -101,7 +101,7 @@ export class InsightsView extends ItemView {
 		this.unsubscribe?.();
 		this.unsubscribe = null;
 		if (this.clearFlagsTimer !== null) {
-			clearTimeout(this.clearFlagsTimer);
+			window.clearTimeout(this.clearFlagsTimer);
 			this.clearFlagsTimer = null;
 		}
 	}
@@ -112,7 +112,7 @@ export class InsightsView extends ItemView {
 		const statusRow = header.createDiv({ cls: 'insights-status-row' });
 		const context = statusRow.createDiv({ cls: 'insights-context' });
 		this.noteEl = context.createEl('h2', { cls: 'insights-note-title' });
-		this.statusEl = context.createEl('span', { cls: 'insights-status-label', attr: { role: 'status' } });
+		this.statusEl = context.createSpan( { cls: 'insights-status-label', attr: { role: 'status' } });
 		this.pauseBtn = statusRow.createEl('button', {
 			cls: 'insights-pause-btn',
 			text: 'Pause',
@@ -234,12 +234,12 @@ export class InsightsView extends ItemView {
 	 */
 	private scheduleTransientFlagClear(state: InsightsState): void {
 		if (this.clearFlagsTimer !== null) {
-			clearTimeout(this.clearFlagsTimer);
+			window.clearTimeout(this.clearFlagsTimer);
 			this.clearFlagsTimer = null;
 		}
 		const hasTransient = state.insights.some((i) => i.isNew || i.isUpdated);
 		if (!hasTransient) return;
-		this.clearFlagsTimer = setTimeout(() => {
+		this.clearFlagsTimer = window.setTimeout(() => {
 			this.clearFlagsTimer = null;
 			this.deps.store.clearTransientFlags();
 		}, 2000);

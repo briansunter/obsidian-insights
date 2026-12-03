@@ -72,14 +72,14 @@ function coerceSource(src: unknown): unknown {
 	return { kind: 'current-note', from, to };
 }
 
-const UpdateSchema = RevisedInsightsParams.shape.update.removeDefault().element;
+const UpdateSchema = RevisedInsightsParams.shape.update.unwrap().element;
 
 export function cleanUpdates(raw: unknown[], provenance?: Set<string>): ReviseOps['update'] {
 	const out: ReviseOps['update'] = [];
 	for (const item of raw) {
 		const result = UpdateSchema.safeParse(item);
 		if (result.success) {
-			const u = result.data as ReviseOps['update'][number];
+			const u = result.data;
 			// ADR-0004: an update that sets an explicit vault-note source must cite
 			// a path observed in a tool result this turn. An update without a source
 			// preserves the existing insight's source (handled in commitRevise) and

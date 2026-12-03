@@ -7,7 +7,7 @@ export function findNotesByTag(app: App, signal?: AbortSignal) {
 	return tool({
 		description:
 			'List notes that have a given tag. Useful for discovering related thinking the user has already tagged on a topic.',
-		parameters: z.object({
+		inputSchema: z.object({
 			tag: z.string().describe('Tag without leading #, e.g. "writing/drafts" or "project/foo"'),
 			limit: z.number().int().positive().max(20).default(10),
 		}),

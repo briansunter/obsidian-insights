@@ -62,7 +62,7 @@ export const DEFAULT_SETTINGS: InsightsSettings = {
 	showThinking: false,
 
 	qmdPath: 'qmd',
-	qmdEnabled: true,
+	qmdEnabled: false,
 	maxSearchFiles: 1000,
 	maxFileSizeKb: 500,
 

@@ -9,7 +9,7 @@ import type { InsightsSettings } from '../settings';
 export function pickModel(s: InsightsSettings): LanguageModel {
 	const apiKey = s.apiKey;
 	const baseURL = s.baseUrl?.trim() || undefined;
-	const fetch = nodeFetch as unknown as typeof globalThis.fetch;
+	const fetch = nodeFetch;
 	switch (s.provider) {
 		case 'anthropic': {
 			if (baseURL) {
@@ -23,12 +23,12 @@ export function pickModel(s: InsightsSettings): LanguageModel {
 				}
 				const isRealAnthropic = parsedHost === 'api.anthropic.com';
 				if (!isRealAnthropic) {
-					const proxyFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+					const proxyFetch = (input: RequestInfo | URL, init?: RequestInit) => {
 						const h = new Headers(init?.headers);
 						h.delete('x-api-key');
 						h.set('Authorization', `Bearer ${apiKey}`);
 						return nodeFetch(input, { ...init, headers: h });
-					}) as unknown as typeof globalThis.fetch;
+					};
 					const provider = createAnthropic({
 						apiKey: apiKey || 'unused',
 						baseURL,
@@ -42,7 +42,7 @@ export function pickModel(s: InsightsSettings): LanguageModel {
 		}
 		case 'openai': {
 			const provider = createOpenAI({ apiKey, baseURL, fetch });
-			return provider(s.model);
+			return provider.chat(s.model);
 		}
 		case 'google': {
 			const provider = createGoogleGenerativeAI({ apiKey, baseURL, fetch });

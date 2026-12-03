@@ -22,7 +22,7 @@ import { InsightsStore } from '../../src/runner/InsightsStore';
  * private-field cast is needed.
  */
 async function makePlugin(): Promise<InsightsPlugin> {
-	const plugin = new InsightsPlugin(new App() as never, { id: 'insights' } as never);
+	const plugin = new InsightsPlugin(new App(), { id: 'insights' } as never);
 	// loadData is omitted by the mock Plugin; stub it per-instance so loadSettings
 	// initializes this.settings and the rollback snapshot exactly as production does.
 	(plugin as unknown as { loadData: () => Promise<unknown> }).loadData = async () => ({});

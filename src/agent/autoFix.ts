@@ -106,7 +106,7 @@ export async function requestAutoFix(deps: AutoFixDeps): Promise<AutoFixResult |
 			system: APPLY_SYSTEM_PROMPT,
 			prompt,
 			abortSignal: signal,
-			maxTokens: Math.max(1, settings.maxTokens),
+			maxOutputTokens: Math.max(1, settings.maxTokens),
 			temperature: 0.1,
 		});
 		throwIfAborted(signal);

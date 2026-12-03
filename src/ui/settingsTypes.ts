@@ -1,7 +1,8 @@
+import type { SettingsRow } from "../settingsRows";
 import type InsightsPlugin from '../main';
 
 export interface SettingsSectionHost {
-	containerEl: HTMLElement;
+	rows: SettingsRow[];
 	plugin: InsightsPlugin;
 	persistSettings: () => Promise<boolean>;
 	refresh: () => void;

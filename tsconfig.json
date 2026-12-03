@@ -19,7 +19,8 @@
 		"useUnknownInCatchVariables": true,
 		"lib": [
 			"DOM",
-			"ES2020"
+			"DOM.Iterable",
+			"ES2022"
 		]
 	},
 	"include": [

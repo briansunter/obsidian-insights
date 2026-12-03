@@ -49,7 +49,7 @@ export async function jumpToPath(
 
 	await ensureSourceMode(view);
 
-	requestAnimationFrame(() => {
+	window.requestAnimationFrame(() => {
 		if (view?.file?.path === path) selectAndScroll(view, fromOneIndexed, toOneIndexed);
 	});
 }

@@ -1,3 +1,4 @@
+import { displaySettingsRows, type SettingsRow } from "../settingsRows";
 import { App, Notice, PluginSettingTab } from 'obsidian';
 import type InsightsPlugin from '../main';
 import { renderSettingsSections } from './settingSections';
@@ -11,12 +12,23 @@ export class InsightsSettingTab extends PluginSettingTab {
 	}
 
 	display(): void {
+		displaySettingsRows(this.containerEl, this.getSettingDefinitions());
+	}
+
+	getSettingDefinitions(): SettingsRow[] {
+		const rows: SettingsRow[] = [];
 		renderSettingsSections({
-			containerEl: this.containerEl,
+			rows,
 			plugin: this.plugin,
 			persistSettings: () => this.persistSettings(),
-			refresh: () => this.display(),
+			refresh: () => this.refreshSettings(),
 		});
+		return rows;
+	}
+
+	private refreshSettings(): void {
+		if (typeof this.update === "function") this.update();
+		else this.display();
 	}
 
 	private async persistSettings(): Promise<boolean> {
@@ -26,7 +38,7 @@ export class InsightsSettingTab extends PluginSettingTab {
 		} catch (err) {
 			console.error('[insights] settings save failed:', err);
 			new Notice('Insights: settings could not be saved; changes were reverted.');
-			this.display();
+			this.refreshSettings();
 			return false;
 		}
 	}

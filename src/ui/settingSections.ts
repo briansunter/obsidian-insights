@@ -9,7 +9,6 @@ import { renderVaultSearchSettings } from './settings/vaultSearch';
 export type { SettingsSectionHost } from './settingsTypes';
 
 export function renderSettingsSections(host: SettingsSectionHost): void {
-	host.containerEl.empty();
 	renderProviderSettings(host);
 	renderTriggeringSettings(host);
 	renderIncrementalSettings(host);

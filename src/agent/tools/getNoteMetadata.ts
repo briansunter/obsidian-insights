@@ -7,7 +7,7 @@ export function getNoteMetadata(app: App, signal?: AbortSignal) {
 	return tool({
 		description:
 			'Compact summary of a vault note: frontmatter, headings outline, tags, link counts, dates. Cheap orientation tool — use before deciding whether to read_note.',
-		parameters: z.object({
+		inputSchema: z.object({
 			path: z.string(),
 		}),
 		execute: async ({ path }) => {

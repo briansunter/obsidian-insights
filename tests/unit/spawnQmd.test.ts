@@ -30,7 +30,7 @@ function createMockProcess(opts: {
 		killMock,
 	} as unknown as MockChildProcess;
 
-	// eslint-disable-next-line @typescript-eslint/unbound-method
+	// eslint-disable-next-line @typescript-eslint/unbound-method -- Inspect the mock listener registrations without invoking the native method.
 	const _on = vi.mocked(proc.on);
 
 	_on.mockImplementation((event: string, handler: (...args: unknown[]) => void) => {

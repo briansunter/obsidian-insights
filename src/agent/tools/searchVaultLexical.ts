@@ -15,7 +15,7 @@ export function searchVaultLexical(deps: LexicalToolDeps) {
 	return tool({
 		description:
 			'Search the user\'s Obsidian vault for notes related to a query using a fast in-process token+heading scorer. Returns top-N matching notes with line ranges and snippets. Use this before emitting any "connection" or "reference" insight.',
-		parameters: z.object({
+		inputSchema: z.object({
 			query: z.string().min(1),
 			limit: z.number().int().positive().max(10).default(5),
 		}),

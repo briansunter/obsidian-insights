@@ -75,7 +75,7 @@ export function renderFixControls(
 		text: 'Apply with guidance',
 	});
 
-	const feedback = card.createEl('div', { cls: 'insights-fix-feedback', attr: { role: 'status' } });
+	const feedback = card.createDiv( { cls: 'insights-fix-feedback', attr: { role: 'status' } });
 	const setBusy = (target: HTMLButtonElement, text: string) => {
 		feedback.setText('');
 		target.disabled = true;

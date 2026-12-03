@@ -18,7 +18,7 @@ export function listBacklinks(app: App, signal?: AbortSignal) {
 	return tool({
 		description:
 			'List notes that link to a given vault path, with the surrounding line of each linkage. Reveals what the user has connected to this note from elsewhere.',
-		parameters: z.object({
+		inputSchema: z.object({
 			path: z.string().describe('vault-relative markdown path'),
 		}),
 		execute: async ({ path }) => {

@@ -87,12 +87,10 @@ export class Notice {
 
 export class MarkdownRenderer {
 	static async render(_app: App, source: string, el: HTMLElement, _path: string, _component: Component): Promise<void> {
-		// eslint-disable-next-line @microsoft/sdl/no-inner-html
-		el.innerHTML = source;
+		el.textContent = source;
 	}
 	static async renderMarkdown(_source: string, el: HTMLElement, _path: string, _component: Component): Promise<void> {
-		// eslint-disable-next-line @microsoft/sdl/no-inner-html
-		el.innerHTML = _source;
+		el.textContent = _source;
 	}
 }
 

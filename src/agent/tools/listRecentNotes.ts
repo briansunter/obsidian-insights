@@ -7,7 +7,7 @@ export function listRecentNotes(app: App, signal?: AbortSignal) {
 	return tool({
 		description:
 			'List recently-modified notes in the vault. Useful for connections to current thinking — what the user has been working on lately.',
-		parameters: z.object({
+		inputSchema: z.object({
 			limit: z.number().int().positive().max(20).default(10),
 			sinceDays: z.number().int().positive().max(90).default(14),
 		}),

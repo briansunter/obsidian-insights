@@ -5,6 +5,7 @@
 	},
 	"include": [
 		"src/**/*.ts",
+		"tests/setup.ts",
 		"tests/__mocks__/**/*.ts",
 		"tests/browser/**/*.ts",
 		"tests/unit/**/*.ts",

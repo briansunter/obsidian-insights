@@ -6,7 +6,7 @@ export const InsightSourceSchema = z.union([
 		from: z.number().int().positive().describe('1-indexed start line in the current note'),
 		to: z.number().int().positive().describe('1-indexed end line, inclusive'),
 	}).refine((source) => source.to >= source.from, {
-		message: 'to must be greater than or equal to from',
+		error: 'to must be greater than or equal to from',
 		path: ['to'],
 	}),
 	z.object({
@@ -15,7 +15,7 @@ export const InsightSourceSchema = z.union([
 		from: z.number().int().positive(),
 		to: z.number().int().positive(),
 	}).refine((source) => source.to >= source.from, {
-		message: 'to must be greater than or equal to from',
+		error: 'to must be greater than or equal to from',
 		path: ['to'],
 	}),
 ]);
@@ -34,7 +34,7 @@ export const InsightFixSchema = z.object({
 		.optional()
 		.describe('Short label for the apply button, e.g. "Fix typo: fire → for"'),
 }).refine((fix) => fix.to >= fix.from, {
-	message: 'to must be greater than or equal to from',
+	error: 'to must be greater than or equal to from',
 	path: ['to'],
 });
 

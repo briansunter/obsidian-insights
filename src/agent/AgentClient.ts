@@ -1,4 +1,4 @@
-import { streamText, tool } from 'ai';
+import { type ToolSet, stepCountIs, streamText, tool } from 'ai';
 import type { App } from 'obsidian';
 import { z } from 'zod';
 
@@ -153,7 +153,7 @@ export class AgentClient {
 				return wrapped as unknown as T;
 			};
 
-			const tools: Record<string, unknown> = {
+			const tools: ToolSet = {
 				search_vault: wrapTool('search_vault', searchTool),
 				read_note: wrapTool('read_note', readNote(app, signal)),
 				list_backlinks: wrapTool('list_backlinks', listBacklinks(app, signal)),
@@ -177,7 +177,7 @@ export class AgentClient {
 				const submitTool = tool({
 					description:
 						'Submit the final list of insights for the active note. Call this exactly once after any vault research.',
-					parameters: z.object({
+					inputSchema: z.object({
 						insights: z.array(z.unknown()).optional().default([]),
 					}),
 					execute: async ({ insights }) => {
@@ -218,7 +218,7 @@ export class AgentClient {
 				const reviseTool = tool({
 					description:
 						'Submit revisions to the active insights as drop/update/add ops. Call this exactly once after any vault research. drop = remove insights by id; update = edit existing insights by id; add = append brand-new insights.',
-					parameters: z.object({
+					inputSchema: z.object({
 						drop: z.array(z.unknown()).optional().default([]),
 						update: z.array(z.unknown()).optional().default([]),
 						add: z.array(z.unknown()).optional().default([]),
@@ -272,10 +272,10 @@ export class AgentClient {
 				model,
 				system: systemPrompt,
 				prompt: userPrompt,
-				tools: tools as never,
-				maxSteps: 6,
+				tools,
+				stopWhen: stepCountIs(6),
 				abortSignal: signal,
-				maxTokens: settings.maxTokens,
+				maxOutputTokens: settings.maxTokens,
 				temperature: 0.4,
 				onError: ({ error }) => {
 					console.error('[insights] streamText onError:', error);
@@ -287,7 +287,7 @@ export class AgentClient {
 				if (signal.aborted) return;
 				switch (part.type) {
 					case 'text-delta':
-						textBuffer += part.textDelta;
+						textBuffer += part.text;
 						break;
 					case 'error': {
 						const err = part.error instanceof Error ? part.error : new Error(String(part.error));
@@ -297,7 +297,7 @@ export class AgentClient {
 						return;
 					}
 					case 'finish':
-						console.debug('[insights] finish', { reason: part.finishReason, usage: part.usage });
+						console.debug('[insights] finish', { reason: part.finishReason, usage: part.totalUsage });
 						break;
 				}
 			}

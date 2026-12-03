@@ -55,7 +55,9 @@ function buildDeps(files: MockFile[], opts: { maxFiles?: number; maxFileSizeKb?:
 async function execSearch(deps: LexicalToolDeps, query: string, limit = 5) {
 	const toolDef = searchVaultLexical(deps);
 	// The tool function returns an object with execute; call it directly
-	return toolDef.execute({ query, limit }, { toolCallId: 'test', messages: [] });
+	const result = await toolDef.execute({ query, limit }, { toolCallId: 'test', messages: [] });
+	if ('hits' in result) return result;
+	throw new Error('Expected a completed search result');
 }
 
 describe('searchVaultLexical', () => {

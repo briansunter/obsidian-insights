@@ -14,7 +14,7 @@ export function listOutgoingLinks(app: App, signal?: AbortSignal) {
 	return tool({
 		description:
 			'List wikilinks and embeds the note at `path` makes to other vault notes. Reveals what the user has already cross-referenced from this note. Includes unresolved links (notes that don\'t exist yet but were intended).',
-		parameters: z.object({
+		inputSchema: z.object({
 			path: z.string().describe('vault-relative markdown path'),
 		}),
 		execute: async ({ path }) => {
@@ -34,8 +34,8 @@ export function listOutgoingLinks(app: App, signal?: AbortSignal) {
 				resolved: boolean;
 			}> = [];
 
-			const links: LinkLike[] = (cache?.links ?? []) as LinkLike[];
-			const embeds: LinkLike[] = (cache?.embeds ?? []) as LinkLike[];
+			const links: LinkLike[] = (cache?.links ?? []);
+			const embeds: LinkLike[] = (cache?.embeds ?? []);
 
 			const collect = (entries: LinkLike[], kind: 'link' | 'embed') => {
 				for (const l of entries) {
