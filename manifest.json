@@ -1,8 +1,8 @@
 {
 	"id": "writing-insights",
 	"name": "Insights",
-	"version": "0.1.2",
-	"minAppVersion": "1.7.2",
+	"version": "0.1.3",
+	"minAppVersion": "1.13.0",
 	"description": "Review a draft with an AI writing sidebar that suggests edits, counterarguments, and connections to other notes.",
 	"author": "Brian Sunter",
 	"authorUrl": "https://github.com/briansunter",

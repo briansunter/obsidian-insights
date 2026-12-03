@@ -32,7 +32,7 @@ function makeApp(files: MockFile[], caches: Record<string, TagCache | null>): Ap
 }
 
 async function exec(app: App, tag: string, signal?: AbortSignal, limit = 10): Promise<TagResult> {
-	const toolDef = findNotesByTag(app, signal);
+	const toolDef = findNotesByTag(app, () => app.vault.getMarkdownFiles(), signal);
 	return toolDef.execute({ tag, limit }, { toolCallId: 't', messages: [] }) as Promise<TagResult>;
 }
 

@@ -46,6 +46,7 @@ function buildDeps(files: MockFile[], opts: { maxFiles?: number; maxFileSizeKb?:
 
 	return {
 		app,
+		getFiles: () => app.vault.getMarkdownFiles(),
 		maxFiles: opts.maxFiles ?? 100,
 		maxFileSizeKb: opts.maxFileSizeKb ?? 500,
 		...(opts.signal ? { signal: opts.signal } : {}),
@@ -154,7 +155,7 @@ describe('searchVaultLexical', () => {
 				getFileCache: () => null,
 			},
 		} as unknown as LexicalToolDeps['app'];
-		const deps = { app, maxFiles: 100, maxFileSizeKb: 500 };
+		const deps = { app, getFiles: () => app.vault.getMarkdownFiles(), maxFiles: 100, maxFileSizeKb: 500 };
 		const result = await execSearch(deps, 'typescript');
 		expect(result.hits).toHaveLength(0);
 	});
@@ -227,7 +228,7 @@ describe('searchVaultLexical', () => {
 				getFileCache: () => null, // always null cache
 			},
 		} as unknown as LexicalToolDeps['app'];
-		const deps = { app, maxFiles: 100, maxFileSizeKb: 500 };
+		const deps = { app, getFiles: () => app.vault.getMarkdownFiles(), maxFiles: 100, maxFileSizeKb: 500 };
 		const result = await execSearch(deps, 'typescript');
 		expect(result.ok).toBe(true);
 		// Content-based match should still work
@@ -256,7 +257,7 @@ describe('searchVaultLexical cancellation', () => {
 			vault: { getMarkdownFiles, cachedRead },
 			metadataCache: { getFileCache: () => null },
 		} as unknown as LexicalToolDeps['app'];
-		const deps: LexicalToolDeps = { app, maxFiles: 100, maxFileSizeKb: 500, signal: controller.signal };
+		const deps: LexicalToolDeps = { app, getFiles: () => app.vault.getMarkdownFiles(), maxFiles: 100, maxFileSizeKb: 500, signal: controller.signal };
 
 		await expect(execSearch(deps, 'typescript')).rejects.toMatchObject({ name: 'AbortError' });
 		// Pre-abort must short-circuit before enumerating or reading the vault.
@@ -287,7 +288,7 @@ describe('searchVaultLexical cancellation', () => {
 			vault: { getMarkdownFiles: () => mockFiles, cachedRead },
 			metadataCache: { getFileCache: () => null },
 		} as unknown as LexicalToolDeps['app'];
-		const deps: LexicalToolDeps = { app, maxFiles: 100, maxFileSizeKb: 500, signal: controller.signal };
+		const deps: LexicalToolDeps = { app, getFiles: () => app.vault.getMarkdownFiles(), maxFiles: 100, maxFileSizeKb: 500, signal: controller.signal };
 
 		await expect(execSearch(deps, 'typescript')).rejects.toMatchObject({ name: 'AbortError' });
 		// Read the first file, then stopped — b and c were never read.
@@ -307,7 +308,7 @@ describe('searchVaultLexical cancellation', () => {
 			vault: { getMarkdownFiles: () => mockFiles, cachedRead },
 			metadataCache: { getFileCache: () => null },
 		} as unknown as LexicalToolDeps['app'];
-		const deps: LexicalToolDeps = { app, maxFiles: 100, maxFileSizeKb: 500 };
+		const deps: LexicalToolDeps = { app, getFiles: () => app.vault.getMarkdownFiles(), maxFiles: 100, maxFileSizeKb: 500 };
 
 		const result = await execSearch(deps, 'typescript');
 		expect(result.ok).toBe(true);

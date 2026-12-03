@@ -3,6 +3,7 @@ import { createAbortError } from '../../util/abort';
 
 export interface LexicalCoreDeps {
 	app: App;
+	getFiles: () => TFile[];
 	maxFiles: number;
 	maxFileSizeKb: number;
 	/**
@@ -53,7 +54,7 @@ export async function scoreLexical(deps: LexicalCoreDeps, query: string): Promis
 	// Pre-abort: never enumerate the vault when the run is already cancelled.
 	if (deps.signal?.aborted) throw createAbortError(deps.signal);
 
-	const files = deps.app.vault.getMarkdownFiles().slice(0, deps.maxFiles);
+	const files = deps.getFiles().slice(0, deps.maxFiles);
 	const maxBytes = deps.maxFileSizeKb * 1024;
 	const results: LexicalHit[] = [];
 

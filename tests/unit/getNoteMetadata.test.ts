@@ -45,7 +45,7 @@ function makeApp(opts: {
 }
 
 async function exec(app: App, path: string, signal?: AbortSignal): Promise<MetaResult> {
-	const toolDef = getNoteMetadata(app, signal);
+	const toolDef = getNoteMetadata(app, () => Object.keys(app.metadataCache.resolvedLinks ?? {}).map(path => ({ path }) as import('obsidian').TFile), signal);
 	return toolDef.execute({ path }, { toolCallId: 't', messages: [] }) as Promise<MetaResult>;
 }
 

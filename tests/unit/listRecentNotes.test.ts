@@ -34,7 +34,7 @@ async function exec(
 	opts: { limit?: number; sinceDays?: number },
 	signal?: AbortSignal,
 ): Promise<RecentResult> {
-	const toolDef = listRecentNotes(app, signal);
+	const toolDef = listRecentNotes(app, () => app.vault.getMarkdownFiles(), signal);
 	return toolDef.execute(
 		{ limit: opts.limit ?? 10, sinceDays: opts.sinceDays ?? 14 },
 		{ toolCallId: 't', messages: [] },

@@ -1,12 +1,12 @@
 import { tool } from 'ai';
 import { z } from 'zod';
-import type { App } from 'obsidian';
+import type { App, TFile } from 'obsidian';
 import { createAbortError } from '../../util/abort';
 
-export function listRecentNotes(app: App, signal?: AbortSignal) {
+export function listRecentNotes(app: App, getFiles: () => TFile[], signal?: AbortSignal) {
 	return tool({
 		description:
-			'List recently-modified notes in the vault. Useful for connections to current thinking — what the user has been working on lately.',
+			'List recently-modified notes among the open and directly linked notes. Useful for connections to current thinking — what the user has been working on lately.',
 		inputSchema: z.object({
 			limit: z.number().int().positive().max(20).default(10),
 			sinceDays: z.number().int().positive().max(90).default(14),
@@ -15,7 +15,7 @@ export function listRecentNotes(app: App, signal?: AbortSignal) {
 			// Pre-abort: a cancelled run must not enumerate the vault for a recency scan.
 			if (signal?.aborted) throw createAbortError(signal);
 			const cutoff = Date.now() - sinceDays * 86400000;
-			const files = app.vault.getMarkdownFiles();
+			const files = getFiles();
 			const recent = files
 				.filter((f) => f.stat.mtime >= cutoff)
 				.sort((a, b) => b.stat.mtime - a.stat.mtime)

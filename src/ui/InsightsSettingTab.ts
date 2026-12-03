@@ -1,4 +1,4 @@
-import { displaySettingsRows, type SettingsRow } from "../settingsRows";
+import type { SettingDefinitionRender } from "obsidian";
 import { App, Notice, PluginSettingTab } from 'obsidian';
 import type InsightsPlugin from '../main';
 import { renderSettingsSections } from './settingSections';
@@ -11,12 +11,9 @@ export class InsightsSettingTab extends PluginSettingTab {
 		this.plugin = plugin;
 	}
 
-	display(): void {
-		displaySettingsRows(this.containerEl, this.getSettingDefinitions());
-	}
 
-	getSettingDefinitions(): SettingsRow[] {
-		const rows: SettingsRow[] = [];
+	getSettingDefinitions(): SettingDefinitionRender[] {
+		const rows: SettingDefinitionRender[] = [];
 		renderSettingsSections({
 			rows,
 			plugin: this.plugin,
@@ -27,8 +24,7 @@ export class InsightsSettingTab extends PluginSettingTab {
 	}
 
 	private refreshSettings(): void {
-		if (typeof this.update === "function") this.update();
-		else this.display();
+		this.update();
 	}
 
 	private async persistSettings(): Promise<boolean> {

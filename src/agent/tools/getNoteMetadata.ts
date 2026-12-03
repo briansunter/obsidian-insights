@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { TFile, type App } from 'obsidian';
 import { createAbortError } from '../../util/abort';
 
-export function getNoteMetadata(app: App, signal?: AbortSignal) {
+export function getNoteMetadata(app: App, getFiles: () => TFile[], signal?: AbortSignal) {
 	return tool({
 		description:
 			'Compact summary of a vault note: frontmatter, headings outline, tags, link counts, dates. Cheap orientation tool — use before deciding whether to read_note.',
@@ -37,7 +37,7 @@ export function getNoteMetadata(app: App, signal?: AbortSignal) {
 				line: (h.position.start.line ?? 0) + 1,
 			}));
 
-			const incoming = countIncomingLinks(app, path);
+			const incoming = countIncomingLinks(app, path, getFiles());
 			const outgoing = (cache?.links ?? []).length + (cache?.embeds ?? []).length;
 
 			return {
@@ -57,10 +57,11 @@ export function getNoteMetadata(app: App, signal?: AbortSignal) {
 	});
 }
 
-function countIncomingLinks(app: App, target: string): number {
+function countIncomingLinks(app: App, target: string, files: TFile[]): number {
 	const resolved = app.metadataCache.resolvedLinks ?? {};
 	let count = 0;
-	for (const targets of Object.values(resolved)) {
+	for (const file of files) {
+		const targets = resolved[file.path];
 		if (targets && typeof targets === 'object' && target in targets) {
 			count += targets[target] ?? 0;
 		}

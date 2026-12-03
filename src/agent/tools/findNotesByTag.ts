@@ -1,9 +1,9 @@
 import { tool } from 'ai';
 import { z } from 'zod';
-import type { App } from 'obsidian';
+import type { App, TFile } from 'obsidian';
 import { createAbortError } from '../../util/abort';
 
-export function findNotesByTag(app: App, signal?: AbortSignal) {
+export function findNotesByTag(app: App, getFiles: () => TFile[], signal?: AbortSignal) {
 	return tool({
 		description:
 			'List notes that have a given tag. Useful for discovering related thinking the user has already tagged on a topic.',
@@ -15,7 +15,7 @@ export function findNotesByTag(app: App, signal?: AbortSignal) {
 			// Pre-abort: a cancelled run must not enumerate the vault for a tag scan.
 			if (signal?.aborted) throw createAbortError(signal);
 			const target = tag.replace(/^#/, '').toLowerCase();
-			const files = app.vault.getMarkdownFiles();
+			const files = getFiles();
 			const matches: Array<{ path: string; modifiedAt: number; firstHeading?: string }> = [];
 
 			for (const file of files) {

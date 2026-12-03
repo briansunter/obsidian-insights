@@ -1,5 +1,5 @@
 import { type ToolSet, stepCountIs, streamText, tool } from 'ai';
-import type { App } from 'obsidian';
+import type { App, TFile } from 'obsidian';
 import { z } from 'zod';
 
 import type { InsightsSettings } from '../settings';
@@ -22,6 +22,7 @@ import {
 	findNotesByTag,
 	listRecentNotes,
 } from './tools';
+import { contextNotes } from './tools/contextNotes';
 import type { DiffHunk } from '../util/textDiff';
 
 // Re-exported for backward compatibility: cleanInsights, cleanUpdates, and
@@ -86,7 +87,10 @@ export class AgentClient {
 			const model = pickModel(settings);
 
 			callbacks.onSearchBackendChange?.('lexical');
+			let candidates: TFile[] | undefined;
+			const getFiles = () => candidates ??= contextNotes(app, request.notePath);
 			const searchTool = searchVaultLexical({
+				getFiles,
 				app,
 				maxFiles: settings.maxSearchFiles,
 				maxFileSizeKb: settings.maxFileSizeKb,
@@ -107,6 +111,10 @@ export class AgentClient {
 							args,
 							at: Date.now(),
 						});
+						if (!SUBMIT_TOOL_NAMES.has(name) && args && typeof args === 'object' && 'path' in args
+							&& !getFiles().some(file => file.path === args.path)) {
+							return { ok: false, error: 'Choose the draft, a directly linked note, or another open note.' };
+						}
 						const result = await original(args, ctx);
 						const ok = !!(result && typeof result === 'object' && 'ok' in (result as Record<string, unknown>) && (result as { ok: unknown }).ok);
 						// Record grounded paths from successful vault-tool results only.
@@ -131,11 +139,11 @@ export class AgentClient {
 			const tools: ToolSet = {
 				search_vault: wrapTool('search_vault', searchTool),
 				read_note: wrapTool('read_note', readNote(app, signal)),
-				list_backlinks: wrapTool('list_backlinks', listBacklinks(app, signal)),
+				list_backlinks: wrapTool('list_backlinks', listBacklinks(app, getFiles, signal)),
 				list_outgoing_links: wrapTool('list_outgoing_links', listOutgoingLinks(app, signal)),
-				get_note_metadata: wrapTool('get_note_metadata', getNoteMetadata(app, signal)),
-				find_notes_by_tag: wrapTool('find_notes_by_tag', findNotesByTag(app, signal)),
-				list_recent_notes: wrapTool('list_recent_notes', listRecentNotes(app, signal)),
+				get_note_metadata: wrapTool('get_note_metadata', getNoteMetadata(app, getFiles, signal)),
+				find_notes_by_tag: wrapTool('find_notes_by_tag', findNotesByTag(app, getFiles, signal)),
+				list_recent_notes: wrapTool('list_recent_notes', listRecentNotes(app, getFiles, signal)),
 			};
 
 			const maxInsights = Math.max(1, Math.min(settings.maxInsights, 12));

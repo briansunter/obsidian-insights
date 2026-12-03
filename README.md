@@ -8,7 +8,7 @@ Get a second read on a draft while it is open in Obsidian. The sidebar can point
 
 ## Install
 
-Requires Obsidian 1.7.2 or later on desktop.
+Requires Obsidian 1.13.0 or later on desktop.
 
 Open **Settings → Community plugins → Browse**, search for **Insights**, then choose **Install** and **Enable**. [View the directory listing](https://community.obsidian.md/plugins/writing-insights).
 
@@ -41,7 +41,7 @@ Provider accounts are separate. Your provider may charge for generation. When yo
 - Obsidian desktop.
 - Node.js 22.13 or newer and Bun for development.
 - An API key for the selected LLM provider.
-- Connections use the built-in keyword search across eligible Markdown notes. Limit its scope in the vault search settings.
+- Connections use the built-in keyword search across the draft, its directly linked Markdown notes, and other open Markdown notes. Limit its scope in the vault search settings.
 
 ## Development
 
@@ -71,3 +71,5 @@ bun run test:bun
 [0BSD](./LICENSE)
 
 Third-party license texts are included in the [bundled dependency notices](./THIRD-PARTY-NOTICES.txt).
+
+Portions derived from the Obsidian plugin template are copyright (C) 2020–2025 by Dynalist Inc. and distributed under the same 0BSD license.

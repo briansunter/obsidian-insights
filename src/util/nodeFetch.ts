@@ -1,4 +1,3 @@
-import { Buffer } from 'node:buffer';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import { createAbortError } from './abort';
@@ -37,16 +36,16 @@ function collectHeaders(source: HeadersInit | undefined): Record<string, string>
 	return out;
 }
 
-async function bodyToBuffer(
+async function bodyToBytes(
 	body: BodyInit | null | undefined,
 	signal?: AbortSignal,
-): Promise<Buffer | null> {
+): Promise<Uint8Array | null> {
 	if (body == null) return null;
-	if (typeof body === 'string') return Buffer.from(body);
-	if (body instanceof ArrayBuffer) return Buffer.from(body);
-	if (ArrayBuffer.isView(body)) return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+	if (typeof body === 'string') return new TextEncoder().encode(body);
+	if (body instanceof ArrayBuffer) return new Uint8Array(body);
+	if (ArrayBuffer.isView(body)) return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
 	if (typeof Blob !== 'undefined' && body instanceof Blob) {
-		return Buffer.from(await body.arrayBuffer());
+		return new Uint8Array(await body.arrayBuffer());
 	}
 	if (typeof ReadableStream !== 'undefined' && body instanceof ReadableStream) {
 		const reader = (body as ReadableStream<Uint8Array>).getReader();
@@ -80,14 +79,18 @@ async function bodyToBuffer(
 				if (result.done) break;
 				if (result.value) chunks.push(result.value);
 			}
-			return Buffer.concat(
-				chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)),
-			);
+			const joined = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.byteLength, 0));
+			let offset = 0;
+			for (const chunk of chunks) {
+				joined.set(chunk, offset);
+				offset += chunk.byteLength;
+			}
+			return joined;
 		} finally {
 			if (sig) sig.removeEventListener('abort', onAbort);
 		}
 	}
-	return Buffer.from(JSON.stringify(body));
+	return new TextEncoder().encode(JSON.stringify(body));
 }
 
 export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = (input, init) => {
@@ -130,7 +133,7 @@ export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promis
 			reject(createAbortError(signal));
 			return;
 		}
-		void bodyToBuffer(bodySource, signal).then((bodyBuf) => {
+		void bodyToBytes(bodySource, signal).then((bodyBuf) => {
 			if (bodyBuf && !Object.keys(headers).some((k) => k.toLowerCase() === 'content-length')) {
 				headers['content-length'] = String(bodyBuf.byteLength);
 			}
@@ -139,7 +142,7 @@ export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promis
 			// a Blob) cannot be cancelled mid-read, so re-check the signal after the
 			// await and reject before creating the request if it aborted during
 			// buffering. (Interruptible ReadableStream bodies already rejected
-			// inside bodyToBuffer and never reach here.)
+			// inside bodyToBytes and never reach here.)
 			if (signal?.aborted) {
 				reject(createAbortError(signal));
 				return;
@@ -203,7 +206,7 @@ export const nodeFetch: (input: RequestInfo | URL, init?: RequestInit) => Promis
 					const stream = new ReadableStream<Uint8Array>({
 						start(controller) {
 							streamController = controller;
-							incoming.on('data', (chunk: Buffer) => {
+							incoming.on('data', (chunk: Uint8Array) => {
 								controller.enqueue(
 									new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
 								);

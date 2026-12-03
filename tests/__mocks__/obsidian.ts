@@ -32,6 +32,7 @@ export class PluginSettingTab {
 	containerEl = mockEl('div');
 	constructor(public app: App, public plugin: Plugin) {}
 	display(): void {}
+	update(): void { this.display(); }
 	hide(): void {}
 }
 
