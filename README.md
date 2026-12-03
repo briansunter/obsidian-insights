@@ -24,7 +24,7 @@ If you installed the development build under `obsidian-insights`, disable it fir
 
 ## Using the sidebar
 
-Open a Markdown note and select the lightbulb in the ribbon. Choose Anthropic, OpenAI, Google, or OpenRouter and enter your API key under **Settings → Insights**, then select **Generate**. New installations use manual generation. To generate after edits, enable **Auto-run on edit** in settings.
+Connect your provider under **Settings → Insights**, then write in a Markdown note. After a pause in typing, Insights reviews your changes and opens its sidebar when feedback is ready. Cards can challenge a claim, suggest another angle, or point to a relevant note. New installations have **Auto-run on edit** enabled. You can pause it in the sidebar or change it in settings. Existing installations keep their saved preference.
 
 Expand **Guidance and filters** to steer the next run or choose which categories to display. A card’s citation opens its source. **Apply** makes the suggested edit, and **Auto-fix** asks the provider to generate one. Use the editor’s **Undo** command to revert an applied fix.
 

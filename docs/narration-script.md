@@ -1,7 +1,7 @@
 # Insights narration script
 
-Insights is an AI writing partner that reads the note you’re working on in Obsidian. Use it when you know what you want to say, but you’re unsure whether your argument would convince someone who wasn’t there.
+Insights gives you a second perspective as you write in Obsidian. Once you connect your AI provider, you can stay in your draft. Pause for a moment, and critiques, counterarguments, or connections to other notes can appear beside your writing.
 
-Say you’re writing a project update: “Our new setup guide worked. We got half as many support questions this week.” Open the Insights sidebar and ask, “What would a skeptical reader want to know?” Choose **Generate**. One fair question is, “How many people signed up each week?” If signups also fell by half, the drop in questions tells a different story.
+Say you’re writing a project update. “Our new setup guide worked. We got half as many support questions this week.” As you pause, a question appears in the sidebar. “How many people signed up each week?”
 
-Now you know exactly what to check before you share the update: how many new users needed help before and after the guide changed.
+If signups fell by half too, fewer questions might just mean fewer new users. Now you know what to check before sharing the update, and you can keep writing right where you left off.

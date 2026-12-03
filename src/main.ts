@@ -1,4 +1,4 @@
-import { Notice, Plugin, type WorkspaceLeaf } from 'obsidian';
+import { MarkdownView, Notice, Plugin, type WorkspaceLeaf } from 'obsidian';
 import {
 	InsightsSettingTab,
 	normalizeSettings,
@@ -50,7 +50,8 @@ export default class InsightsPlugin extends Plugin {
 					this.runner.loadForActiveNote();
 					return;
 				}
-				void this.runner.run({ reason });
+				if (reason === 'edit') void this.reviewEdit();
+				else void this.runner.run({ reason });
 			},
 		});
 
@@ -171,6 +172,26 @@ export default class InsightsPlugin extends Plugin {
 			return;
 		}
 		new Notice(`Insights: ${this.settings.paused ? 'paused' : 'resumed'}.`);
+	}
+
+	private async reviewEdit(): Promise<void> {
+		const { workspace } = this.app;
+		const editor = workspace.getActiveViewOfType(MarkdownView);
+		if (!editor?.file || !this.settings.apiKey.trim()) return;
+		const path = editor.file.path;
+		const previousRun = this.store.getState().lastRunAt;
+		await this.runner.run({ reason: 'edit' });
+		const state = this.store.getState();
+		if (!this.active || !this.settings.autoRun || this.settings.paused ||
+			workspace.getActiveViewOfType(MarkdownView) !== editor || editor.file?.path !== path ||
+			state.notePath !== path || state.lastRunAt === previousRun || !state.insights.length) return;
+		const existing = workspace.getLeavesOfType(INSIGHTS_VIEW_TYPE)[0];
+		const leaf = existing ?? workspace.getRightLeaf(false);
+		if (!leaf) return;
+		if (!existing) await leaf.setViewState({ type: INSIGHTS_VIEW_TYPE, active: false });
+		if (this.active && workspace.getActiveViewOfType(MarkdownView) === editor && editor.file?.path === path) {
+			await workspace.revealLeaf(leaf);
+		}
 	}
 
 	private async activateView(): Promise<void> {

@@ -133,8 +133,8 @@ describe('normalizeSettings', () => {
 
 	describe('booleans fall back to default when not actual booleans', () => {
 		it('autoRun', () => {
-			expect(normalizeSettings({ autoRun: 'true' }).autoRun).toBe(false);
-			expect(normalizeSettings({ autoRun: 1 }).autoRun).toBe(false);
+			expect(normalizeSettings({ autoRun: 'true' }).autoRun).toBe(true);
+			expect(normalizeSettings({ autoRun: 1 }).autoRun).toBe(true);
 		});
 
 		it('paused does not coerce truthy strings to true', () => {

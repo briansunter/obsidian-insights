@@ -41,7 +41,7 @@ export function renderProviderSettings(host: SettingsSectionHost): void {
 
 	rows.push({
 		name: 'API key',
-		desc: 'Sent only to the chosen provider. Stored in this vault\'s plugin data.json.',
+		desc: 'Sent only to the chosen provider. Stored in this vault\'s plugin data.json. With Auto-run on edit enabled, pauses in writing trigger requests containing your draft and relevant note excerpts.',
 		render: (setting) => {
 			setting.addText((text) => {
 					text.inputEl.type = 'password';
