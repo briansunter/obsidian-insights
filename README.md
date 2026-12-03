@@ -2,7 +2,7 @@
 
 Get a second read on a draft while it is open in Obsidian. The sidebar can point to a sentence that needs evidence, suggest an edit you can apply, or connect the argument to another note in your vault.
 
-https://github.com/user-attachments/assets/2d98659d-72cc-40bb-97c0-f9b7f87458ba
+https://github.com/user-attachments/assets/3493d414-275f-495c-9bd5-72fe86e220e4
 
 ![Insights beside a sample field note, with example feedback and a related note](./docs/screenshot.png)
 
