@@ -20,8 +20,6 @@ export interface InsightsSettings {
 	defaultGuidance: string;
 	showThinking: boolean;
 
-	qmdPath: string;
-	qmdEnabled: boolean;
 	maxSearchFiles: number;
 	maxFileSizeKb: number;
 
@@ -61,8 +59,6 @@ export const DEFAULT_SETTINGS: InsightsSettings = {
 	defaultGuidance: '',
 	showThinking: false,
 
-	qmdPath: 'qmd',
-	qmdEnabled: false,
 	maxSearchFiles: 1000,
 	maxFileSizeKb: 500,
 
@@ -158,8 +154,6 @@ export function normalizeSettings(raw: unknown): InsightsSettings {
 
 	const baseUrl = typeof r.baseUrl === 'string' ? r.baseUrl.trim() : DEFAULT_SETTINGS.baseUrl;
 
-	const trimmedQmd = typeof r.qmdPath === 'string' ? r.qmdPath.trim() : '';
-	const qmdPath = trimmedQmd.length > 0 ? trimmedQmd : DEFAULT_SETTINGS.qmdPath;
 
 	const rawEnabled = isRecord(r.enabledCategories) ? r.enabledCategories : {};
 	const rawTargets = isRecord(r.categoryTargets) ? r.categoryTargets : {};
@@ -187,8 +181,6 @@ export function normalizeSettings(raw: unknown): InsightsSettings {
 		categoryTargets,
 		defaultGuidance,
 		showThinking: bool(r.showThinking, DEFAULT_SETTINGS.showThinking),
-		qmdPath,
-		qmdEnabled: bool(r.qmdEnabled, DEFAULT_SETTINGS.qmdEnabled),
 		maxSearchFiles: intAbove(r.maxSearchFiles, 0, DEFAULT_SETTINGS.maxSearchFiles),
 		maxFileSizeKb: intAbove(r.maxFileSizeKb, 0, DEFAULT_SETTINGS.maxFileSizeKb),
 		maxTokens: intAbove(r.maxTokens, 0, DEFAULT_SETTINGS.maxTokens),

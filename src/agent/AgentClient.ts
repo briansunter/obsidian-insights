@@ -14,7 +14,6 @@ import {
 } from './prompts';
 import { estimateTokens } from '../util/textDiff';
 import {
-	searchVaultQmd,
 	searchVaultLexical,
 	readNote,
 	listBacklinks,
@@ -30,7 +29,7 @@ import type { DiffHunk } from '../util/textDiff';
 // tests import them from here, so preserve the named exports.
 export { cleanInsights, cleanUpdates, extractObservedPaths };
 
-export type SearchBackend = 'qmd' | 'lexical';
+export type SearchBackend = 'lexical';
 
 export interface RunCallbacks {
 	onSearchBackendChange?: (backend: SearchBackend) => void;
@@ -66,8 +65,6 @@ export interface ReviseRunOptions {
 export type RunOptions = FullRunOptions | ReviseRunOptions;
 
 export class AgentClient {
-	private qmdAvailable = true;
-	private qmdFailures = 0;
 
 	async run(opts: RunOptions): Promise<void> {
 		const { app, settings, request, signal, callbacks, mode } = opts;
@@ -88,35 +85,13 @@ export class AgentClient {
 		try {
 			const model = pickModel(settings);
 
-			const useQmd = settings.qmdEnabled && this.qmdAvailable;
-			callbacks.onSearchBackendChange?.(useQmd ? 'qmd' : 'lexical');
-
-			const searchTool = useQmd
-				? searchVaultQmd({
-						app,
-						binary: settings.qmdPath,
-						timeoutMs: 5000,
-						maxFiles: settings.maxSearchFiles,
-						maxFileSizeKb: settings.maxFileSizeKb,
-						signal,
-						getFailures: () => this.qmdFailures,
-						bumpFailure: () => {
-							this.qmdFailures++;
-						},
-						resetFailures: () => {
-							this.qmdFailures = 0;
-						},
-						onUnavailable: () => {
-							this.qmdAvailable = false;
-							callbacks.onSearchBackendChange?.('lexical');
-						},
-					})
-				: searchVaultLexical({
-						app,
-						maxFiles: settings.maxSearchFiles,
-						maxFileSizeKb: settings.maxFileSizeKb,
-						signal,
-					});
+			callbacks.onSearchBackendChange?.('lexical');
+			const searchTool = searchVaultLexical({
+				app,
+				maxFiles: settings.maxSearchFiles,
+				maxFileSizeKb: settings.maxFileSizeKb,
+				signal,
+			});
 
 			type AnyTool = { execute?: (args: unknown, ctx: unknown) => Promise<unknown> };
 			const wrapTool = <T>(name: string, inner: T): T => {
@@ -339,10 +314,6 @@ export class AgentClient {
 		}
 	}
 
-	resetSearchBackend(): void {
-		this.qmdAvailable = true;
-		this.qmdFailures = 0;
-	}
 }
 
 function summarizeResult(result: unknown): string {

@@ -180,7 +180,7 @@ export class InsightsRunner {
 		};
 
 		const callbacks = {
-			onSearchBackendChange: (backend: 'qmd' | 'lexical') => { if (!controller.signal.aborted) store.setSearchBackend(backend); },
+			onSearchBackendChange: (backend: 'lexical') => { if (!controller.signal.aborted) store.setSearchBackend(backend); },
 			onThinkingStep: (step: ThinkingStep) => { if (!controller.signal.aborted) store.pushThinkingStep(step); },
 			onSubmitFull: (insights: Insight[]) => {
 				if (runCtx.mode !== 'full') return;
@@ -307,9 +307,6 @@ export class InsightsRunner {
 		store.replaceInsights(reanchored.insights, file.path, settings.model, 'reanchor-only');
 	}
 
-	resetSearchBackend(): void {
-		this.agent.resetSearchBackend();
-	}
 
 	private attachAnchors(insights: Insight[], noteText: string): Insight[] {
 		return attachAnchors(insights, noteText);

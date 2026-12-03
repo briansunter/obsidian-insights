@@ -103,12 +103,12 @@ describe('InsightsStore', () => {
 
 	describe('setSearchBackend', () => {
 		it('stores the backend', () => {
-			store.setSearchBackend('qmd');
-			expect(store.getState().searchBackend).toBe('qmd');
+			store.setSearchBackend('lexical');
+			expect(store.getState().searchBackend).toBe('lexical');
 		});
 
 		it('updates when called again', () => {
-			store.setSearchBackend('qmd');
+			store.setSearchBackend('lexical');
 			store.setSearchBackend('lexical');
 			expect(store.getState().searchBackend).toBe('lexical');
 		});
@@ -376,7 +376,7 @@ describe('InsightsStore', () => {
 
 		it('resets all per-note metadata when switching notes', () => {
 			store.startRun('note1.md', 'claude', 'full');
-			store.setSearchBackend('qmd');
+			store.setSearchBackend('lexical');
 			store.replaceInsights([makeInsight('x')], 'note1.md', 'claude', 'full');
 			store.finishRun('full');
 			// Sanity: metadata is populated before the switch.
@@ -384,7 +384,7 @@ describe('InsightsStore', () => {
 			expect(before.lastRunAt).not.toBeNull();
 			expect(before.lastLatencyMs).not.toBeNull();
 			expect(before.lastMode).toBe('full');
-			expect(before.searchBackend).toBe('qmd');
+			expect(before.searchBackend).toBe('lexical');
 			expect(before.model).toBe('claude');
 
 			store.clearForNote('note2.md');

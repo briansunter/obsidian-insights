@@ -1,9 +1,4 @@
-/**
- * Neutral abort-error helpers shared by cancellation-aware code paths (qmd
- * spawning and the in-process lexical scan). Kept here — not in spawnQmd.ts —
- * so the QMD-free lexical scorer can detect/build AbortErrors without depending
- * on the QMD module.
- */
+/** Cancellation shared by vault search and AI generation. */
 
 /** True for the standard AbortError shape (`err.name === 'AbortError'`). */
 export function isAbortError(err: unknown): boolean {

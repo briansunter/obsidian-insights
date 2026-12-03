@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-insights",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"description": "Live AI-generated insights, connections, and counter-arguments while you write.",
 	"main": "main.js",
 	"type": "module",

@@ -56,7 +56,7 @@ vi.mock('ai', async (importOriginal) => {
 	};
 });
 
-const settings: InsightsSettings = { ...DEFAULT_SETTINGS, apiKey: 'test-key', qmdEnabled: false };
+const settings: InsightsSettings = { ...DEFAULT_SETTINGS, apiKey: 'test-key' };
 
 function makeRequest(): RunRequest {
 	return {

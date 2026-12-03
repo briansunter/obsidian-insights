@@ -71,7 +71,7 @@ describe('InsightsStore (bun)', () => {
 
 	it('clearForNote resets per-note metadata when switching notes', () => {
 		store.startRun('note.md', 'claude', 'full');
-		store.setSearchBackend('qmd');
+		store.setSearchBackend('lexical');
 		store.replaceInsights([makeInsight('x')], 'note.md', 'claude', 'full');
 		store.finishRun('full');
 		store.clearForNote('other.md');

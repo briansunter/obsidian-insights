@@ -216,7 +216,7 @@ describe('buildBodySignature', () => {
 			model: 'claude-fable-5',
 			lastLatencyMs: 4321,
 			lastMode: 'revise',
-			searchBackend: 'qmd',
+			searchBackend: 'lexical',
 			lastRunAt: 9999,
 		});
 		expect(buildBodySignature(base, ALL_ON, SETTINGS)).toBe(

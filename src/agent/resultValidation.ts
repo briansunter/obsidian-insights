@@ -110,7 +110,7 @@ export function cleanUpdates(raw: unknown[], provenance?: Set<string>): ReviseOp
  *
  * Recognized result shapes (see src/agent/tools/*):
  *   - `path`              read_note, list_backlinks, list_outgoing_links, get_note_metadata
- *   - `hits[].path`       search_vault (lexical + qmd)
+ *   - `hits[].path`       search_vault (local search)
  *   - `notes[].path`      find_notes_by_tag, list_recent_notes
  *   - `backlinks[].path`  list_backlinks
  *   - `links[].target`    list_outgoing_links (may include unresolved links; the

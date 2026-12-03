@@ -32,7 +32,7 @@ Expand **Guidance and filters** to steer the next run or choose which categories
 
 The plugin sends data only when an insight run or auto-fix run is triggered. The active note text, default guidance, and any vault note slices fetched through tools may be sent to the LLM provider configured in settings. API keys are stored in this vault's plugin data.
 
-No hidden telemetry is collected by this plugin. QMD search, when enabled, runs as a local process against the current vault.
+Vault search runs inside Obsidian. The plugin collects no telemetry.
 
 Provider accounts are separate. Your provider may charge for generation. When you configure a custom endpoint, requests and credentials are sent to that endpoint. Keep the vault’s plugin data private when sharing or syncing files.
 
@@ -41,7 +41,7 @@ Provider accounts are separate. Your provider may charge for generation. When yo
 - Obsidian desktop.
 - Node.js 22.13 or newer and Bun for development.
 - An API key for the selected LLM provider.
-- Local keyword search is the default. For semantic search, install the optional `qmd` CLI and enable **Use QMD if available** in settings. If Obsidian cannot find the executable, enter its absolute path under **qmd binary path**. Insights starts that executable directly with the query as a separate argument.
+- Connections use the built-in keyword search across eligible Markdown notes. Limit its scope in the vault search settings.
 
 ## Development
 

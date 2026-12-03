@@ -12,36 +12,7 @@ export function renderVaultSearchSettings(host: SettingsSectionHost): void {
 	});
 
 	rows.push({
-		name: 'Use QMD if available',
-		desc: 'Spawn the local qmd binary for semantic vault search. Falls back to lexical scan if qmd is missing.',
-		render: (setting) => {
-			setting.addToggle((t) =>
-					t.setValue(plugin.settings.qmdEnabled).onChange(async (v) => {
-						plugin.settings.qmdEnabled = v;
-						if (await persistSettings()) plugin.resetSearchBackend();
-					}),
-				);
-		},
-	});
-
-	rows.push({
-		name: 'qmd binary path',
-		desc: 'Path to the qmd binary or just "qmd" to use PATH.',
-		render: (setting) => {
-			setting.addText((text) =>
-					text
-						.setPlaceholder('qmd')
-						.setValue(plugin.settings.qmdPath)
-						.onChange(async (value) => {
-							plugin.settings.qmdPath = value.trim() || 'qmd';
-							if (await persistSettings()) plugin.resetSearchBackend();
-						}),
-				);
-		},
-	});
-
-	rows.push({
-		name: 'Lexical fallback: max files',
+		name: 'Search max files',
 		desc: 'Cap how many notes the in-process search scans.',
 		render: (setting) => {
 			setting.addText((text) =>
@@ -59,7 +30,7 @@ export function renderVaultSearchSettings(host: SettingsSectionHost): void {
 	});
 
 	rows.push({
-		name: 'Lexical fallback: max file size (KB)',
+		name: 'Search max file size (KB)',
 		desc: 'Skip very large notes during in-process search to keep runs responsive.',
 		render: (setting) => {
 			setting.addText((text) =>

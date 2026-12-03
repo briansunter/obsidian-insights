@@ -47,8 +47,6 @@ describe('normalizeSettings', () => {
 				maxInsights: 9,
 				defaultGuidance: 'be concise',
 				showThinking: true,
-				qmdPath: '/usr/local/bin/qmd',
-				qmdEnabled: false,
 				maxSearchFiles: 250,
 				maxFileSizeKb: 123,
 				maxTokens: 4096,
@@ -131,12 +129,6 @@ describe('normalizeSettings', () => {
 			expect(normalizeSettings({ baseUrl: 99 }).baseUrl).toBe('');
 		});
 
-		it('qmdPath is trimmed and falls back to default when blank', () => {
-			expect(normalizeSettings({ qmdPath: '' }).qmdPath).toBe('qmd');
-			expect(normalizeSettings({ qmdPath: '   ' }).qmdPath).toBe('qmd');
-			expect(normalizeSettings({ qmdPath: '  /opt/qmd  ' }).qmdPath).toBe('/opt/qmd');
-			expect(normalizeSettings({ qmdPath: false }).qmdPath).toBe('qmd');
-		});
 	});
 
 	describe('booleans fall back to default when not actual booleans', () => {
@@ -157,10 +149,6 @@ describe('normalizeSettings', () => {
 			expect(normalizeSettings({ showThinking: true }).showThinking).toBe(true);
 		});
 
-		it('qmdEnabled', () => {
-			expect(normalizeSettings({ qmdEnabled: 1 }).qmdEnabled).toBe(false);
-			expect(normalizeSettings({ qmdEnabled: false }).qmdEnabled).toBe(false);
-		});
 
 		it('incrementalEnabled', () => {
 			expect(normalizeSettings({ incrementalEnabled: 'on' }).incrementalEnabled).toBe(true);

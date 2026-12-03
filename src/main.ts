@@ -1,4 +1,4 @@
-import { Notice, Plugin, type FileSystemAdapter, type WorkspaceLeaf } from 'obsidian';
+import { Notice, Plugin, type WorkspaceLeaf } from 'obsidian';
 import {
 	InsightsSettingTab,
 	normalizeSettings,
@@ -8,7 +8,6 @@ import { InsightsStore } from './runner/InsightsStore';
 import { InsightsRunner } from './runner/InsightsRunner';
 import { EditorWatcher } from './runner/EditorWatcher';
 import { INSIGHTS_VIEW_TYPE, InsightsView } from './ui/InsightsView';
-import { qmdQuery, QmdNotInstalledError } from './util/spawnQmd';
 
 export default class InsightsPlugin extends Plugin {
 	settings!: InsightsSettings;
@@ -94,23 +93,6 @@ export default class InsightsPlugin extends Plugin {
 			},
 		});
 
-		this.addCommand({
-			id: 'test-vault-search',
-			name: 'Test vault search',
-			callback: () => {
-				void this.testVaultSearch();
-			},
-		});
-
-		this.addCommand({
-			id: 'reset-search-backend',
-			name: 'Reset search backend (re-enable QMD)',
-			callback: () => {
-				this.resetSearchBackend();
-				new Notice('Insights: search backend reset.');
-			},
-		});
-
 		this.addSettingTab(new InsightsSettingTab(this.app, this));
 
 		this.app.workspace.onLayoutReady(() => {
@@ -179,9 +161,6 @@ export default class InsightsPlugin extends Plugin {
 		this.watcher?.rebuildDebounce();
 	}
 
-	resetSearchBackend(): void {
-		this.runner?.resetSearchBackend();
-	}
 
 	private async togglePause(): Promise<void> {
 		this.settings.paused = !this.settings.paused;
@@ -192,43 +171,6 @@ export default class InsightsPlugin extends Plugin {
 			return;
 		}
 		new Notice(`Insights: ${this.settings.paused ? 'paused' : 'resumed'}.`);
-	}
-
-	private async testVaultSearch(): Promise<void> {
-		const adapter = this.app.vault.adapter as FileSystemAdapter & { getBasePath?: () => string };
-		const vaultPath = typeof adapter.getBasePath === 'function' ? adapter.getBasePath() : null;
-		if (!vaultPath) {
-			new Notice('Insights: cannot resolve vault filesystem path (mobile?).');
-			return;
-		}
-		if (!this.settings.qmdEnabled) {
-			new Notice('Insights: QMD disabled in settings; lexical fallback would handle vault search.');
-			return;
-		}
-		try {
-			const hits = await qmdQuery({
-				query: 'test',
-				limit: 1,
-				vaultPath,
-				binary: this.settings.qmdPath,
-				timeoutMs: 5000,
-			});
-			if (hits.length === 0) {
-				new Notice(`Insights: QMD ran ok but returned 0 hits for "test". Try indexing your vault?`, 8000);
-			} else {
-				const top = hits[0]!;
-				new Notice(
-					`Insights: QMD ok ✓ — top hit "${top.path}" (score ${top.score.toFixed(2)}).`,
-					8000,
-				);
-			}
-		} catch (err) {
-			if (err instanceof QmdNotInstalledError) {
-				new Notice('Insights: qmd binary not on PATH. Lexical fallback will be used.', 8000);
-			} else {
-				new Notice(`Insights: QMD error — ${(err as Error).message}`, 8000);
-			}
-		}
 	}
 
 	private async activateView(): Promise<void> {
