@@ -4,6 +4,8 @@ Get a second read on a draft while it is open in Obsidian. The sidebar can point
 
 [Watch the narrated walkthrough (37 seconds)](https://raw.githubusercontent.com/briansunter/obsidian-insights/master/docs/walkthrough.mp4)
 
+[Read the revised narration script](./docs/narration-script.md)
+
 ![Insights beside a sample field note, with example feedback and a related note](./docs/screenshot.png)
 
 *Example feedback shown in the desktop plugin.*
