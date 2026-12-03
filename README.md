@@ -1,21 +1,28 @@
 # Insights
 
-Insights is an Obsidian desktop plugin that generates live writing insights for the active Markdown note. It can suggest improvements, next ideas, counter-arguments, references, and connections to other notes in the vault.
+Get a second read on a draft while it is open in Obsidian. The sidebar can point to a sentence that needs evidence, suggest an edit you can apply, or connect the argument to another note in your vault.
 
-## Features
+![Insights beside a sample field note, with example feedback and a related note](./docs/screenshot.png)
 
-- Sidebar view with generated insight cards for the active note.
-- Incremental refreshes that re-anchor existing insights after edits instead of regenerating everything every time.
-- Optional one-click fixes for concrete edits, with an undo-friendly editor replacement.
-- Vault search tools for grounding connection and reference insights in existing notes.
-- QMD semantic search when the local `qmd` binary is available, with an in-process lexical fallback.
-- Provider support for Anthropic, OpenAI, Google, and OpenAI-compatible OpenRouter endpoints.
+*Example feedback shown in the desktop plugin.*
+
+## Install
+
+Requires Obsidian 1.7.2 or later on desktop.
+
+1. Download `main.js`, `manifest.json`, and `styles.css` from the [latest release](https://github.com/briansunter/obsidian-insights/releases/latest).
+2. Place all three files in `.obsidian/plugins/writing-insights/` inside your vault.
+3. Reload Obsidian, open **Settings → Community plugins**, and enable **Insights**.
+
+If you installed the development build under `obsidian-insights`, disable it first. To keep its settings, copy its `data.json` into the new `writing-insights` folder before enabling Insights.
 
 ## Using the sidebar
 
-Open a Markdown note and select the lightbulb in the ribbon. Configure your provider and API key under **Settings → Insights**, then select **Generate**. New installations use manual generation. To generate after edits, enable **Auto-run on edit** in settings.
+Open a Markdown note and select the lightbulb in the ribbon. Choose Anthropic, OpenAI, Google, or OpenRouter and enter your API key under **Settings → Insights**, then select **Generate**. New installations use manual generation. To generate after edits, enable **Auto-run on edit** in settings.
 
 Expand **Guidance and filters** to steer the next run or choose which categories to display. A card’s citation opens its source. **Apply** makes the suggested edit, and **Auto-fix** asks the provider to generate one. Use the editor’s **Undo** command to revert an applied fix.
+
+![Writing guidance and category filters above example feedback on the draft](./docs/writing-guidance.png)
 
 ## Privacy
 
@@ -23,12 +30,14 @@ The plugin sends data only when an insight run or auto-fix run is triggered. The
 
 No hidden telemetry is collected by this plugin. QMD search, when enabled, runs as a local process against the current vault.
 
+Provider accounts are separate. Your provider may charge for generation. When you configure a custom endpoint, requests and credentials are sent to that endpoint. Keep the vault’s plugin data private when sharing or syncing files.
+
 ## Requirements
 
 - Obsidian desktop.
 - Node.js 22.13 or newer and Bun for development.
 - An API key for the selected LLM provider.
-- Optional: the `qmd` CLI on `PATH` for semantic vault search.
+- Install the optional `qmd` CLI for semantic vault search. Insights uses local keyword search when QMD is unavailable.
 
 ## Development
 
@@ -53,19 +62,8 @@ npm test
 bun run test:bun
 ```
 
-## Manual Installation
+## License
 
-Build the plugin and copy these files into the vault plugin folder:
+[0BSD](./LICENSE)
 
-```text
-<Vault>/.obsidian/plugins/obsidian-insights/
-  main.js
-  manifest.json
-  styles.css
-```
-
-Reload Obsidian, then enable **Insights** under **Settings → Community plugins**.
-
-## Release Notes
-
-For a release, bump `version` in `manifest.json`, update `versions.json`, and create a GitHub release whose tag exactly matches the manifest version with no leading `v`. Attach `manifest.json`, `main.js`, and `styles.css` as release assets.
+Third-party license texts are included in the [bundled dependency notices](./THIRD-PARTY-NOTICES.txt).

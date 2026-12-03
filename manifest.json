@@ -1,10 +1,10 @@
 {
-	"id": "obsidian-insights",
+	"id": "writing-insights",
 	"name": "Insights",
 	"version": "0.1.0",
-	"minAppVersion": "1.4.0",
-	"description": "Live AI-generated insights, connections, and counter-arguments while you write.",
-	"author": "briansunter",
+	"minAppVersion": "1.7.2",
+	"description": "Review a draft with an AI writing sidebar that suggests edits, counterarguments, and connections to other notes.",
+	"author": "Brian Sunter",
 	"authorUrl": "https://github.com/briansunter",
 	"isDesktopOnly": true
 }
