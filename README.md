@@ -2,7 +2,7 @@
 
 Get a second read on a draft while it is open in Obsidian. The sidebar can point to a sentence that needs evidence, suggest an edit you can apply, or connect the argument to another note in your vault.
 
-[Watch the narrated walkthrough (29 seconds)](https://raw.githubusercontent.com/briansunter/obsidian-insights/master/docs/walkthrough.mp4)
+[Watch the narrated walkthrough (37 seconds)](https://raw.githubusercontent.com/briansunter/obsidian-insights/master/docs/walkthrough.mp4)
 
 ![Insights beside a sample field note, with example feedback and a related note](./docs/screenshot.png)
 
