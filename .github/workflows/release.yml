@@ -22,7 +22,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Build and check release
         run: |
-          test "$GITHUB_REF_NAME" = "$(jq -r .version manifest.json)"
+          bun run check:release --tag "$GITHUB_REF_NAME"
           bun run build
           bun run lint
           bun run test

@@ -25,6 +25,7 @@ jobs:
               with:
                   bun-version: "1.4.2"
             - run: bun install --frozen-lockfile
+            - run: bun run check:release
             - run: bun run build
             - run: bun run lint
             - run: npm test
