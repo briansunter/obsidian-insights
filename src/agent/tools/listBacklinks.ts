@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { TFile, type App } from 'obsidian';
 import { createAbortError, isAbortError } from '../../util/abort';
 import { stripSubpath } from './linkUtils';
+import { redactFrontmatter } from '../contextLimits';
 
 
 interface LinkPos {
@@ -10,7 +11,7 @@ interface LinkPos {
 	position?: { start: { line: number }; end: { line: number } };
 }
 
-export function listBacklinks(app: App, getFiles: () => TFile[], signal?: AbortSignal) {
+export function listBacklinks(app: App, getFiles: () => TFile[], signal?: AbortSignal, fullFrontmatter = false) {
 	return tool({
 		description:
 			'List notes that link to a given vault path, with the surrounding line of each linkage. Reveals what the user has connected to this note from elsewhere.',
@@ -56,7 +57,7 @@ export function listBacklinks(app: App, getFiles: () => TFile[], signal?: AbortS
 						// Re-check after the await: cachedRead yields, so the signal may
 						// have fired while we waited — stop before extracting context.
 						if (signal?.aborted) throw createAbortError(signal);
-						const lines = content.split('\n');
+						const lines = redactFrontmatter(content.split('\n'), fullFrontmatter);
 						for (const lp of linkPositions.slice(0, 3)) {
 							const lineIdx = lp.position?.start.line ?? -1;
 							if (lineIdx >= 0 && lineIdx < lines.length) {

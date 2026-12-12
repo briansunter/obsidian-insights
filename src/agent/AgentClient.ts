@@ -52,6 +52,8 @@ export interface FullRunOptions {
 
 export interface ReviseRunOptions {
 	mode: 'revise';
+	/** Text of the previous run the hunks were diffed from. */
+	previousText?: string;
 	app: App;
 	settings: InsightsSettings;
 	request: RunRequest;
@@ -95,7 +97,12 @@ export class AgentClient {
 				maxFiles: settings.maxSearchFiles,
 				maxFileSizeKb: settings.maxFileSizeKb,
 				signal,
+				fullFrontmatter: settings.sendFullFrontmatter,
 			});
+			const excerptLimits = {
+				maxExcerptChars: settings.maxExcerptChars,
+				fullFrontmatter: settings.sendFullFrontmatter,
+			};
 
 			type AnyTool = { execute?: (args: unknown, ctx: unknown) => Promise<unknown> };
 			const wrapTool = <T>(name: string, inner: T): T => {
@@ -138,10 +145,10 @@ export class AgentClient {
 
 			const tools: ToolSet = {
 				search_vault: wrapTool('search_vault', searchTool),
-				read_note: wrapTool('read_note', readNote(app, signal)),
-				list_backlinks: wrapTool('list_backlinks', listBacklinks(app, getFiles, signal)),
+				read_note: wrapTool('read_note', readNote(app, signal, excerptLimits)),
+				list_backlinks: wrapTool('list_backlinks', listBacklinks(app, getFiles, signal, settings.sendFullFrontmatter)),
 				list_outgoing_links: wrapTool('list_outgoing_links', listOutgoingLinks(app, signal)),
-				get_note_metadata: wrapTool('get_note_metadata', getNoteMetadata(app, getFiles, signal)),
+				get_note_metadata: wrapTool('get_note_metadata', getNoteMetadata(app, getFiles, signal, settings.sendFullFrontmatter)),
 				find_notes_by_tag: wrapTool('find_notes_by_tag', findNotesByTag(app, getFiles, signal)),
 				list_recent_notes: wrapTool('list_recent_notes', listRecentNotes(app, getFiles, signal)),
 			};
@@ -154,7 +161,12 @@ export class AgentClient {
 
 			if (mode === 'full') {
 				systemPrompt = SYSTEM_PROMPT_FULL;
-				userPrompt = buildUserPrompt(request, { maxInsights, categoryTargets: settings.categoryTargets });
+				userPrompt = buildUserPrompt(request, {
+					maxInsights,
+					categoryTargets: settings.categoryTargets,
+					maxNoteChars: settings.maxNoteChars,
+					fullFrontmatter: settings.sendFullFrontmatter,
+				});
 				promptDebug = { hunks: 0, existing: 0 };
 
 				const submitTool = tool({
@@ -194,6 +206,8 @@ export class AgentClient {
 					driftedIds: opts.driftedIds,
 					maxInsights,
 					maxDiffChars: Math.max(800, settings.maxDiffTokens * 4),
+					fullFrontmatter: settings.sendFullFrontmatter,
+					previousText: opts.previousText,
 				});
 				userPrompt = built.text;
 				promptDebug = { hunks: opts.hunks.length, existing: opts.existing.length };

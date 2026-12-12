@@ -10,6 +10,7 @@ export interface LexicalToolDeps {
 	maxFileSizeKb: number;
 	/** Run-level cancellation signal (from AgentClient.run). Propagated to scoreLexical. */
 	signal?: AbortSignal;
+	fullFrontmatter?: boolean;
 }
 
 export function searchVaultLexical(deps: LexicalToolDeps) {

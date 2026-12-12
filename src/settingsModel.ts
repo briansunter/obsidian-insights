@@ -22,6 +22,12 @@ export interface InsightsSettings {
 
 	maxSearchFiles: number;
 	maxFileSizeKb: number;
+	/** Most characters of the active note sent in one run (see README Privacy). */
+	maxNoteChars: number;
+	/** Most characters of related-note text returned by one tool result. */
+	maxExcerptChars: number;
+	/** Send every frontmatter property instead of only title, tags and aliases. */
+	sendFullFrontmatter: boolean;
 
 	maxTokens: number;
 
@@ -61,6 +67,9 @@ export const DEFAULT_SETTINGS: InsightsSettings = {
 
 	maxSearchFiles: 1000,
 	maxFileSizeKb: 500,
+	maxNoteChars: 24000,
+	maxExcerptChars: 4000,
+	sendFullFrontmatter: false,
 
 	maxTokens: 1500,
 
@@ -70,6 +79,11 @@ export const DEFAULT_SETTINGS: InsightsSettings = {
 	maxDiffTokens: 800,
 	cooldownAfterFullMs: 30000,
 };
+
+export const MIN_NOTE_CHARS_CAP = 2000;
+export const MAX_NOTE_CHARS_CAP = 400000;
+export const MIN_EXCERPT_CHARS = 500;
+export const MAX_EXCERPT_CHARS = 50000;
 
 export const PROVIDER_DEFAULT_MODELS: Record<ProviderId, string> = {
 	anthropic: 'claude-haiku-4-5-20251001',
@@ -183,6 +197,9 @@ export function normalizeSettings(raw: unknown): InsightsSettings {
 		showThinking: bool(r.showThinking, DEFAULT_SETTINGS.showThinking),
 		maxSearchFiles: intAbove(r.maxSearchFiles, 0, DEFAULT_SETTINGS.maxSearchFiles),
 		maxFileSizeKb: intAbove(r.maxFileSizeKb, 0, DEFAULT_SETTINGS.maxFileSizeKb),
+		maxNoteChars: intInRange(r.maxNoteChars, MIN_NOTE_CHARS_CAP, MAX_NOTE_CHARS_CAP, DEFAULT_SETTINGS.maxNoteChars),
+		maxExcerptChars: intInRange(r.maxExcerptChars, MIN_EXCERPT_CHARS, MAX_EXCERPT_CHARS, DEFAULT_SETTINGS.maxExcerptChars),
+		sendFullFrontmatter: bool(r.sendFullFrontmatter, DEFAULT_SETTINGS.sendFullFrontmatter),
 		maxTokens: intAbove(r.maxTokens, 0, DEFAULT_SETTINGS.maxTokens),
 		incrementalEnabled: bool(r.incrementalEnabled, DEFAULT_SETTINGS.incrementalEnabled),
 		driftThreshold: fraction(r.driftThreshold, DEFAULT_SETTINGS.driftThreshold),

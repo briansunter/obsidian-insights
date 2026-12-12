@@ -1,5 +1,6 @@
 import type { App, TFile } from 'obsidian';
 import { createAbortError } from '../../util/abort';
+import { redactFrontmatter } from '../contextLimits';
 
 export interface LexicalCoreDeps {
 	app: App;
@@ -12,6 +13,8 @@ export interface LexicalCoreDeps {
 	 * each async file read — rejecting with a standard AbortError.
 	 */
 	signal?: AbortSignal;
+	/** Send every frontmatter property in snippets instead of title, tags and aliases. */
+	fullFrontmatter?: boolean;
 }
 
 export interface LexicalHit {
@@ -113,7 +116,7 @@ export async function scoreLexical(deps: LexicalCoreDeps, query: string): Promis
 
 		const from = bestLine === -1 ? 1 : bestLine + 1;
 		const to = Math.min(lines.length, from + 2);
-		const snippet = lines.slice(from - 1, to).join('\n');
+		const snippet = redactFrontmatter(lines, deps.fullFrontmatter ?? false).slice(from - 1, to).join('\n');
 
 		results.push({ file, score, from, to, snippet: truncate(snippet, 400) });
 	}

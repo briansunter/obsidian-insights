@@ -1,6 +1,21 @@
 import type { Insight, InsightCategory, RunRequest } from '../types';
 import type { DiffHunk } from '../util/textDiff';
 import { formatHunksForPrompt } from '../util/textDiff';
+import { OMITTED_FRONTMATTER_LINE, numberLines, redactFrontmatter, selectNoteLines } from './contextLimits';
+
+export interface NoteLimits {
+	/** Most characters of the active note to send; omit for no cap. */
+	maxNoteChars?: number;
+	/** Send every frontmatter property instead of title, tags and aliases. */
+	fullFrontmatter?: boolean;
+}
+
+/** True when the active note is over the per-run cap and will be cut. */
+export function exceedsNoteCap(noteText: string, limits: NoteLimits): boolean {
+	if (limits.maxNoteChars === undefined) return false;
+	const lines = redactFrontmatter(noteText.split('\n'), limits.fullFrontmatter ?? false);
+	return selectNoteLines(lines, { maxChars: limits.maxNoteChars, cursorLine: 0 }) !== null;
+}
 
 export const SYSTEM_PROMPT_FULL = `You are a writing co-pilot embedded in an Obsidian sidebar. The user is actively writing a markdown note. Your job: surface a small number of high-signal insights about what they are writing.
 
@@ -47,10 +62,14 @@ Rules:
 
 export function buildUserPrompt(
 	req: RunRequest,
-	opts: { maxInsights: number; categoryTargets?: Partial<Record<InsightCategory, number>> },
+	opts: { maxInsights: number; categoryTargets?: Partial<Record<InsightCategory, number>> } & NoteLimits,
 ): string {
 	const enabled = req.enabledCategories.join(', ');
-	const numbered = numberLines(req.noteText);
+	const lines = redactFrontmatter(req.noteText.split('\n'), opts.fullFrontmatter ?? false);
+	const selected = opts.maxNoteChars === undefined
+		? null
+		: selectNoteLines(lines, { maxChars: opts.maxNoteChars, cursorLine: req.cursorLine, focusLines: req.focusLines });
+	const numbered = numberLines(lines, selected);
 	const guidance = req.guidance.trim();
 
 	const parts: string[] = [];
@@ -77,6 +96,10 @@ export function buildUserPrompt(
 		parts.push(guidance);
 	}
 	parts.push('');
+	if (selected) {
+		parts.push('');
+		parts.push('The note is longer than the per-run limit, so only the section around the cursor and the recently edited lines are shown. Comment only on lines that are shown, and cite their exact numbers.');
+	}
 	parts.push('Note text (1-indexed line numbers, cite these exact numbers in source.from / source.to):');
 	parts.push('```');
 	parts.push(numbered);
@@ -92,11 +115,14 @@ export interface ReviseContext {
 	driftedIds: Set<string>;
 	maxInsights: number;
 	maxDiffChars: number;
+	fullFrontmatter?: boolean;
+	/** Note text the hunks were diffed from, to redact removed frontmatter lines. */
+	previousText?: string;
 }
 
 export function buildRevisePrompt(ctx: ReviseContext): { text: string; truncatedHunks: number } {
 	const { req, existing, hunks, staleIds, driftedIds, maxInsights, maxDiffChars } = ctx;
-	const nextLines = req.noteText.split('\n');
+	const nextLines = redactFrontmatter(req.noteText.split('\n'), ctx.fullFrontmatter ?? false);
 
 	const parts: string[] = [];
 	parts.push(`Active note: ${req.notePath}`);
@@ -120,7 +146,21 @@ export function buildRevisePrompt(ctx: ReviseContext): { text: string; truncated
 	}
 	parts.push('');
 
-	const formatted = formatHunksForPrompt(hunks, nextLines, {
+	const full = ctx.fullFrontmatter ?? false;
+	const prevLines = ctx.previousText === undefined
+		? null
+		: redactFrontmatter(ctx.previousText.split('\n'), full);
+	const sharedHunks = full ? hunks : hunks.map((h) => ({
+		...h,
+		newLines: h.newLines.map((line, i) => nextLines[h.newFrom - 1 + i] ?? line),
+		// Without the previous text, fall back to the current frontmatter span.
+		oldLines: h.oldLines.map((line, i) => {
+			const index = h.oldFrom - 1 + i;
+			if (prevLines) return prevLines[index] ?? line;
+			return nextLines[index] === OMITTED_FRONTMATTER_LINE ? OMITTED_FRONTMATTER_LINE : line;
+		}),
+	}));
+	const formatted = formatHunksForPrompt(sharedHunks, nextLines, {
 		contextLines: 3,
 		maxChars: maxDiffChars,
 	});
@@ -147,11 +187,4 @@ function short(id: string): string {
 	return id.replace(/-/g, '').slice(0, 6);
 }
 
-function numberLines(text: string): string {
-	const lines = text.split('\n');
-	const width = String(lines.length).length;
-	return lines
-		.map((line, i) => `${String(i + 1).padStart(width, '0')}: ${line}`)
-		.join('\n');
-}
 

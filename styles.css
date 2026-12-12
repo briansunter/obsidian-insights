@@ -260,6 +260,14 @@
 	overflow-wrap: anywhere;
 	font-size: var(--font-ui-small);
 }
+.insights-notice {
+	padding: 10px 12px;
+	border-inline-start: 3px solid var(--text-accent);
+	background: var(--background-secondary);
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+	font-size: var(--font-ui-small);
+}
 .insights-group { margin-bottom: 16px; }
 
 .insights-group__heading {

@@ -26,3 +26,37 @@ describe('auto-fix responses for closed notes', () => {
 		else expect(result).toMatchObject({ anchorText: 'original', fix: { from: 2, to: 2, newText: 'replacement' } });
 	});
 });
+
+describe('auto-fix and frontmatter', () => {
+	const note = ['---', 'title: T', 'client: ACME secret', '---', 'Body line one.', 'Body line two.'].join('\n');
+	function insightAt(from: number, to: number): Insight {
+		return {
+			id: 'fm', category: 'improvement', title: 'Fix', body: 'b',
+			source: { kind: 'vault-note', path: 'fm.md', from, to }, confidence: 1,
+			originalAnchorText: '', currentAnchorText: '', anchorDriftScore: 0, stale: false,
+			createdAt: 0, lastTouchedAt: 0,
+		};
+	}
+	function appWith() {
+		const app = new App();
+		vi.spyOn(app.vault, 'getAbstractFileByPath').mockReturnValue(new TFile('fm.md'));
+		vi.spyOn(app.vault, 'cachedRead').mockResolvedValue(note);
+		return app;
+	}
+
+	it('refuses to send cited lines that are unshared frontmatter', async () => {
+		vi.mocked(generateText).mockClear();
+		const result = await requestAutoFix({ app: appWith(), insight: insightAt(3, 3), notePath: 'fm.md', settings: DEFAULT_SETTINGS });
+		expect(result).toBeNull();
+		expect(generateText).not.toHaveBeenCalled();
+	});
+
+	it('withholds unshared frontmatter from the surrounding context', async () => {
+		vi.mocked(generateText).mockClear();
+		vi.mocked(generateText).mockResolvedValue({ text: 'Body line one!', finishReason: 'stop' } as Awaited<ReturnType<typeof generateText>>);
+		await requestAutoFix({ app: appWith(), insight: insightAt(5, 5), notePath: 'fm.md', settings: DEFAULT_SETTINGS });
+		const prompt = vi.mocked(generateText).mock.calls[0]![0].prompt as string;
+		expect(prompt).not.toContain('ACME');
+		expect(prompt).toContain('title: T');
+	});
+});

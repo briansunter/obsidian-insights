@@ -51,6 +51,8 @@ export interface RunRequest {
 	cursorLine: number;
 	guidance: string;
 	enabledCategories: InsightCategory[];
+	/** 0-based lines edited since the last run; kept when the note is over the cap. */
+	focusLines?: number[];
 }
 
 export interface ReviseOps {

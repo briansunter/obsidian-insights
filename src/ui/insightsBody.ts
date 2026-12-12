@@ -74,6 +74,9 @@ export class InsightsBody {
 		if (state.status.kind === 'error') {
 			this.message.createDiv({ cls: 'insights-error', text: state.status.message });
 		}
+		if (state.notice) {
+			this.message.createDiv({ cls: 'insights-notice', text: state.notice });
+		}
 		if (count > 0) {
 			if (state.status.kind === 'generating' && count < settings.maxInsights) {
 				this.message.createDiv({ cls: 'insights-thinking-trail', text: 'Looking for more…' });

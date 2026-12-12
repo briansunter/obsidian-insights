@@ -14,6 +14,8 @@ export interface InsightsState {
 	searchBackend: SearchBackend | null;
 	model: string | null;
 	thinking: ThinkingStep[];
+	/** Informational note about the current run, e.g. that the draft was cut to the cap. */
+	notice: string | null;
 }
 
 type Listener = (state: InsightsState) => void;
@@ -30,6 +32,7 @@ export class InsightsStore {
 		searchBackend: null,
 		model: null,
 		thinking: [],
+		notice: null,
 	};
 	private dismissals = new Map<string, Set<string>>();
 	private listeners = new Set<Listener>();
@@ -56,7 +59,12 @@ export class InsightsStore {
 			model,
 			searchBackend: null,
 			thinking: [],
+			notice: null,
 		});
+	}
+
+	setNotice(notice: string | null): void {
+		this.update({ notice });
 	}
 
 	setSearchBackend(backend: SearchBackend): void {
@@ -151,6 +159,7 @@ export class InsightsStore {
 			insights: [],
 			status: { kind: 'idle' },
 			thinking: [],
+			notice: null,
 			dismissedIds: (notePath && this.dismissals.get(notePath)) || new Set<string>(),
 			// Metadata from the previous note must not leak into the new one —
 			// otherwise the sidebar footer and mode badge show stale values.

@@ -2,11 +2,12 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { TFile, type App } from 'obsidian';
 import { createAbortError } from '../../util/abort';
+import { shareableFrontmatter } from '../contextLimits';
 
-export function getNoteMetadata(app: App, getFiles: () => TFile[], signal?: AbortSignal) {
+export function getNoteMetadata(app: App, getFiles: () => TFile[], signal?: AbortSignal, fullFrontmatter = false) {
 	return tool({
 		description:
-			'Compact summary of a vault note: frontmatter, headings outline, tags, link counts, dates. Cheap orientation tool — use before deciding whether to read_note.',
+			'Compact summary of a vault note: frontmatter (title, tags and aliases unless the user shares more), headings outline, tags, link counts, dates. Cheap orientation tool — use before deciding whether to read_note.',
 		inputSchema: z.object({
 			path: z.string(),
 		}),
@@ -43,7 +44,7 @@ export function getNoteMetadata(app: App, getFiles: () => TFile[], signal?: Abor
 			return {
 				ok: true,
 				path,
-				frontmatter: cache?.frontmatter ?? {},
+				frontmatter: shareableFrontmatter(cache?.frontmatter, fullFrontmatter),
 				headings,
 				tags: Array.from(tags),
 				wordCount,

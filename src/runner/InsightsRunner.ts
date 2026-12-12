@@ -3,6 +3,8 @@ import type { Insight, ReviseOps, RunRequest, ThinkingStep } from '../types';
 import { ALL_CATEGORIES } from '../types';
 import type { InsightsSettings } from '../settings';
 import { AgentClient } from '../agent/AgentClient';
+import { exceedsNoteCap } from '../agent/prompts';
+import { diff } from '../util/textDiff';
 import { preferredMarkdownView } from '../ui/markdownView';
 import { reanchor, type ReanchorResult } from './reanchor';
 import { InsightsStore } from './InsightsStore';
@@ -231,6 +233,16 @@ export class InsightsRunner {
 			guidance,
 			enabledCategories,
 		};
+		if (decision.mode === 'full') {
+			const limits = { maxNoteChars: settings.maxNoteChars, fullFrontmatter: settings.sendFullFrontmatter };
+			if (exceedsNoteCap(text, limits)) {
+				// Recent edits are kept alongside the cursor section when the draft is cut.
+				if (snapshot) request.focusLines = diff(snapshot.text, text).map((h) => Math.max(0, h.newFrom - 1));
+				store.setNotice(
+					`This note is longer than the ${settings.maxNoteChars.toLocaleString()}-character limit per run, so only the section around the cursor and your recent edits were sent. Change the limit in settings.`,
+				);
+			}
+		}
 
 		const callbacks = {
 			onSearchBackendChange: (backend: 'lexical') => { if (!controller.signal.aborted) store.setSearchBackend(backend); },
@@ -289,6 +301,7 @@ export class InsightsRunner {
 			} else if (decision.mode === 'revise' && reanchored) {
 				await this.agent.run({
 					mode: 'revise',
+					previousText: snapshot?.text,
 					app,
 					settings,
 					request,

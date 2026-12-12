@@ -7,6 +7,7 @@ import { findExactInLines, findFuzzyInLines } from '../util/anchors';
 import { isValidCurrentNoteRange } from '../runner/runnerPredicates';
 import { findMarkdownViewForPath } from '../ui/markdownView';
 import { createAbortError, isAbortError } from '../util/abort';
+import { redactFrontmatter } from './contextLimits';
 
 const APPLY_SYSTEM_PROMPT = `You are an inline code-and-prose editor. You will be shown an insight describing a needed change, plus the LITERAL CURRENT CONTENT of the lines the insight points at. The user may have edited that content since the insight was generated — always work from the current content, not the original.
 
@@ -51,11 +52,17 @@ export async function requestAutoFix(deps: AutoFixDeps): Promise<AutoFixResult |
 	}
 
 	const { from, to } = located;
+	const shared = redactFrontmatter(lines, settings.sendFullFrontmatter);
+	if (shared.slice(from - 1, to).some((line, i) => line !== lines[from - 1 + i])) {
+		// The cited lines include frontmatter the user has not chosen to share.
+		console.warn('[insights] auto-fix: cited lines include unshared frontmatter');
+		return null;
+	}
 	const currentContent = lines.slice(from - 1, to).join('\n');
 	const ctxStart = Math.max(1, from - 4);
 	const ctxEnd = Math.min(lines.length, to + 4);
-	const surroundingBefore = ctxStart < from ? lines.slice(ctxStart - 1, from - 1).join('\n') : '';
-	const surroundingAfter = to < ctxEnd ? lines.slice(to, ctxEnd).join('\n') : '';
+	const surroundingBefore = ctxStart < from ? shared.slice(ctxStart - 1, from - 1).join('\n') : '';
+	const surroundingAfter = to < ctxEnd ? shared.slice(to, ctxEnd).join('\n') : '';
 
 	const promptParts: string[] = [
 		`Insight to apply:`,
