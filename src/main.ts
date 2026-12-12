@@ -50,8 +50,8 @@ export default class InsightsPlugin extends Plugin {
 					this.runner.loadForActiveNote();
 					return;
 				}
-				if (reason === 'edit') void this.reviewEdit();
-				else void this.runner.run({ reason });
+				const work = reason === 'edit' ? this.reviewEdit() : this.runner.run({ reason });
+				work.catch((err) => console.error('[insights] automatic run failed:', err));
 			},
 		});
 
@@ -82,7 +82,8 @@ export default class InsightsPlugin extends Plugin {
 			id: 'regenerate-active-note',
 			name: 'Regenerate for active note',
 			callback: () => {
-				void this.runner.run({ force: true, reason: 'manual' });
+				this.runner.run({ force: true, reason: 'manual' })
+					.catch((err) => console.error('[insights] run failed:', err));
 			},
 		});
 
@@ -133,6 +134,9 @@ export default class InsightsPlugin extends Plugin {
 			try {
 				await this.saveData(candidate);
 				this.lastPersistedSettings = candidate;
+				// A settings change (new key, model or provider) deserves a fresh
+				// automatic attempt rather than waiting out a failure backoff.
+				this.runner?.resetAutoRetry();
 			} catch (err) {
 				if (revision === this.saveRevision) this.settings = this.snapshotSettings(this.lastPersistedSettings);
 				throw err;
@@ -179,13 +183,20 @@ export default class InsightsPlugin extends Plugin {
 		const editor = workspace.getActiveViewOfType(MarkdownView);
 		if (!editor?.file || !this.settings.apiKey.trim()) return;
 		const path = editor.file.path;
-		const previousRun = this.store.getState().lastRunAt;
+		const before = this.store.getState();
 		await this.runner.run({ reason: 'edit' });
 		const state = this.store.getState();
 		if (!this.active || !this.settings.autoRun || this.settings.paused ||
 			workspace.getActiveViewOfType(MarkdownView) !== editor || editor.file?.path !== path ||
-			state.notePath !== path || state.lastRunAt === previousRun || !state.insights.length) return;
+			state.notePath !== path) return;
 		const existing = workspace.getLeavesOfType(INSIGHTS_VIEW_TYPE)[0];
+		if (state.status.kind === 'error' && state.status !== before.status) {
+			// With the sidebar closed, an automatic failure would otherwise be silent.
+			if (!existing) new Notice(`Insights: ${state.status.message}`, 8000);
+			return;
+		}
+		// Only surface the sidebar for new model feedback, not a local re-anchor.
+		if (state.lastRunAt === before.lastRunAt || state.lastMode === 'reanchor-only' || !state.insights.length) return;
 		const leaf = existing ?? workspace.getRightLeaf(false);
 		if (!leaf) return;
 		if (!existing) await leaf.setViewState({ type: INSIGHTS_VIEW_TYPE, active: false });
