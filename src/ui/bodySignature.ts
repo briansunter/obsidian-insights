@@ -13,7 +13,7 @@ export interface BodySignatureSettings {
  * body renders. Thinking and footer-only updates are intentionally excluded.
  */
 export function buildBodySignature(
-	state: Pick<InsightsState, 'status' | 'insights' | 'notePath'>,
+	state: Pick<InsightsState, 'status' | 'insights' | 'notePath'> & { notice?: string | null },
 	filter: Record<InsightCategory, boolean>,
 	settings: BodySignatureSettings,
 ): string {
@@ -21,7 +21,7 @@ export function buildBodySignature(
 		state.status.kind === 'error' ? `error:${state.status.message}` : state.status.kind;
 	const insightSig = state.insights.map((insight) => [cardSignature(insight), !!insight.isNew, !!insight.isUpdated]);
 	const filterSig = ALL_CATEGORIES.map((category) => (filter[category] ? '1' : '0')).join('');
-	return JSON.stringify([statusSig, insightSig, filterSig, settings.autoRun, !!settings.paused, settings.maxInsights, state.notePath]);
+	return JSON.stringify([statusSig, insightSig, filterSig, settings.autoRun, !!settings.paused, settings.maxInsights, state.notePath, state.notice ?? null]);
 }
 
 export function cardSignature(i: Insight): string {

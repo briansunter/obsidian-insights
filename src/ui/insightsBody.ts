@@ -24,8 +24,11 @@ export class InsightsBody {
 	private groups = new Map<InsightCategory, HTMLElement>();
 	private cards = new Map<string, Card>();
 	private message: HTMLElement;
+	private notice: HTMLElement;
 
 	constructor(private root: HTMLElement, private actions: BodyActions) {
+		// Above the cards, so a "note was cut" notice is seen before the feedback.
+		this.notice = root.createDiv();
 		for (const category of ALL_CATEGORIES) {
 			const group = root.createDiv({ cls: 'insights-group' });
 			group.createEl('h3', { cls: `insights-group__heading insights-group__heading--${category}` });
@@ -69,13 +72,12 @@ export class InsightsBody {
 	}
 
 	private renderMessage(state: InsightsState, count: number): void {
+		this.notice.empty();
+		if (state.notice) this.notice.createDiv({ cls: 'insights-notice', text: state.notice });
 		this.message.empty();
 		const settings = this.actions.getSettings();
 		if (state.status.kind === 'error') {
 			this.message.createDiv({ cls: 'insights-error', text: state.status.message });
-		}
-		if (state.notice) {
-			this.message.createDiv({ cls: 'insights-notice', text: state.notice });
 		}
 		if (count > 0) {
 			if (state.status.kind === 'generating' && count < settings.maxInsights) {

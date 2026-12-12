@@ -44,6 +44,7 @@ function makeState(overrides: Partial<InsightsState> = {}): InsightsState {
 		searchBackend: null,
 		model: null,
 		thinking: [],
+		notice: null,
 		...overrides,
 	};
 }
@@ -191,6 +192,13 @@ describe('buildBodySignature', () => {
 			SETTINGS,
 		);
 		expect(a).toBe(b);
+	});
+
+	it('changes when the run notice changes', () => {
+		const filter = Object.fromEntries(ALL_CATEGORIES.map((c) => [c, true])) as Record<InsightCategory, boolean>;
+		const settings = { autoRun: true, maxInsights: 6 };
+		expect(buildBodySignature(makeState({ notice: null }), filter, settings))
+			.not.toBe(buildBodySignature(makeState({ notice: 'Only part of this note was sent.' }), filter, settings));
 	});
 
 	it('does NOT change when only thinking steps differ', () => {
