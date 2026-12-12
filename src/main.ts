@@ -26,6 +26,10 @@ export default class InsightsPlugin extends Plugin {
 	// a callback firing after teardown would start() a stopped watcher and re-bind
 	// workspace listeners nothing ever removes. Every teardown path flips it off.
 	private active = false;
+	// Coalesced edit reviews can observe the same outcome twice; remember what
+	// was already surfaced so a failure notifies once and a result reveals once.
+	private notifiedStatus: unknown = null;
+	private revealedRunAt: number | null = null;
 
 	async onload(): Promise<void> {
 		this.active = true;
@@ -190,13 +194,18 @@ export default class InsightsPlugin extends Plugin {
 			workspace.getActiveViewOfType(MarkdownView) !== editor || editor.file?.path !== path ||
 			state.notePath !== path) return;
 		const existing = workspace.getLeavesOfType(INSIGHTS_VIEW_TYPE)[0];
-		if (state.status.kind === 'error' && state.status !== before.status) {
+		if (state.status.kind === 'error') {
 			// With the sidebar closed, an automatic failure would otherwise be silent.
-			if (!existing) new Notice(`Insights: ${state.status.message}`, 8000);
+			if (state.status !== before.status && state.status !== this.notifiedStatus && !existing) {
+				this.notifiedStatus = state.status;
+				new Notice(`Insights: ${state.status.message}`, 8000);
+			}
 			return;
 		}
 		// Only surface the sidebar for new model feedback, not a local re-anchor.
-		if (state.lastRunAt === before.lastRunAt || state.lastMode === 'reanchor-only' || !state.insights.length) return;
+		if (state.lastRunAt === before.lastRunAt || state.lastRunAt === this.revealedRunAt ||
+			state.lastMode === 'reanchor-only' || !state.insights.length) return;
+		this.revealedRunAt = state.lastRunAt;
 		const leaf = existing ?? workspace.getRightLeaf(false);
 		if (!leaf) return;
 		if (!existing) await leaf.setViewState({ type: INSIGHTS_VIEW_TYPE, active: false });

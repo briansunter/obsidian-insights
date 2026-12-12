@@ -98,4 +98,24 @@ describe('reviewEdit', () => {
 		await s.reviewEdit();
 		expect(rightLeaf).toHaveBeenCalled();
 	});
+
+	it('surfaces one outcome once when two coalesced reviews observe it', async () => {
+		const { plugin, s, rightLeaf } = await makePlugin();
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => { release = resolve; });
+		vi.spyOn(plugin.runner, 'run').mockImplementation(async () => {
+			await gate;
+			if (plugin.store.getState().status.kind === 'error') return;
+			plugin.store.clearForNote('note.md');
+			plugin.store.failRun('429 Too Many Requests');
+		});
+		plugin.store.clearForNote('note.md');
+		plugin.store.startRun('note.md', 'm', 'full');
+		const a = s.reviewEdit();
+		const b = s.reviewEdit();
+		release();
+		await Promise.all([a, b]);
+		expect(notices).toEqual(['Insights: 429 Too Many Requests']);
+		expect(rightLeaf).not.toHaveBeenCalled();
+	});
 });
