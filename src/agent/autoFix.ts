@@ -113,6 +113,8 @@ export async function requestAutoFix(deps: AutoFixDeps): Promise<AutoFixResult |
 			system: APPLY_SYSTEM_PROMPT,
 			prompt,
 			abortSignal: signal,
+			// The user is waiting on this one request: one retry, not the SDK's two.
+			maxRetries: 1,
 			maxOutputTokens: Math.max(1, settings.maxTokens),
 			temperature: 0.1,
 		});

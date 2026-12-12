@@ -41,8 +41,19 @@ export interface RunCallbacks {
 	onDone: () => void;
 }
 
+/**
+ * Provider retries per request. The SDK default (2) turns one failing request
+ * into three, on top of the runner's own backoff for automatic runs. Automatic
+ * runs make exactly one attempt and let the backoff space out the next; manual
+ * runs and auto-fixes get one retry because the user is waiting on them.
+ */
+export const AUTOMATIC_RUN_RETRIES = 0;
+export const MANUAL_RUN_RETRIES = 1;
+
 export interface FullRunOptions {
 	mode: 'full';
+	/** Edit-triggered run: no provider retries (the runner backs off instead). */
+	automatic?: boolean;
 	app: App;
 	settings: InsightsSettings;
 	request: RunRequest;
@@ -52,6 +63,7 @@ export interface FullRunOptions {
 
 export interface ReviseRunOptions {
 	mode: 'revise';
+	automatic?: boolean;
 	/** Text of the previous run the hunks were diffed from. */
 	previousText?: string;
 	app: App;
@@ -277,6 +289,7 @@ export class AgentClient {
 				// call with invalid arguments still gets a turn to correct itself.
 				stopWhen: [stepCountIs(6), () => finalSubmitted],
 				abortSignal: signal,
+				maxRetries: opts.automatic ? AUTOMATIC_RUN_RETRIES : MANUAL_RUN_RETRIES,
 				maxOutputTokens: settings.maxTokens,
 				temperature: 0.4,
 				onError: ({ error }) => {

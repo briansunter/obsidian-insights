@@ -292,6 +292,7 @@ export class InsightsRunner {
 			if (decision.mode === 'full') {
 				await this.agent.run({
 					mode: 'full',
+					automatic: !force,
 					app,
 					settings,
 					request,
@@ -301,6 +302,7 @@ export class InsightsRunner {
 			} else if (decision.mode === 'revise' && reanchored) {
 				await this.agent.run({
 					mode: 'revise',
+					automatic: !force,
 					previousText: snapshot?.text,
 					app,
 					settings,

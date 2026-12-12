@@ -14,6 +14,7 @@ type StopCondition = (opts: { steps: Array<{ toolCalls: Array<{ toolName: string
 
 interface Bridge {
 	stopWhen: unknown;
+	maxRetries?: number;
 	tools: Record<string, { execute: (args: unknown, ctx: unknown) => Promise<unknown> }> | null;
 	submit: string | null;
 	after: 'none' | 'error-part' | 'throw';
@@ -25,8 +26,9 @@ vi.mock('ai', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('ai')>();
 	return {
 		...actual,
-		streamText: ((opts: { stopWhen?: unknown; tools?: unknown }) => {
+		streamText: ((opts: { stopWhen?: unknown; tools?: unknown; maxRetries?: number }) => {
 			bridge.stopWhen = opts.stopWhen;
+			bridge.maxRetries = opts.maxRetries;
 			bridge.tools = opts.tools as Bridge['tools'];
 			return {
 				fullStream: (async function* () {
@@ -92,5 +94,13 @@ describe('AgentClient stop conditions', () => {
 		await runFull(cb);
 		expect(seen.errors).toEqual([]);
 		expect(seen.done).toBe(1);
+	});
+
+	it('makes one provider attempt for automatic runs and allows one retry for manual runs', async () => {
+		Object.assign(bridge, { submit: 'submit_insights', after: 'none' });
+		await new AgentClient().run({ mode: 'full', automatic: true, app: new App(), settings, request, signal: new AbortController().signal, callbacks: callbacks().cb });
+		expect(bridge.maxRetries).toBe(0);
+		await runFull(callbacks().cb);
+		expect(bridge.maxRetries).toBe(1);
 	});
 });

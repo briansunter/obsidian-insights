@@ -59,4 +59,10 @@ describe('per-run note cap', () => {
 		expect(calls.at(-1)!.request.focusLines).toContain(449);
 	});
 
+	it('marks edit-triggered runs automatic and manual runs not', async () => {
+		const { runner, calls } = setup('short draft '.repeat(20));
+		await runner.run({ reason: 'edit' });
+		await runner.run({ force: true, reason: 'manual' });
+		expect(calls.map((c) => c.automatic)).toEqual([true, false]);
+	});
 });

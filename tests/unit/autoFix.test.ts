@@ -58,5 +58,6 @@ describe('auto-fix and frontmatter', () => {
 		const prompt = vi.mocked(generateText).mock.calls[0]![0].prompt as string;
 		expect(prompt).not.toContain('ACME');
 		expect(prompt).toContain('title: T');
+		expect(vi.mocked(generateText).mock.calls[0]![0].maxRetries).toBe(1);
 	});
 });
