@@ -1,4 +1,4 @@
-import { type ToolSet, stepCountIs, streamText, tool } from 'ai';
+import { type ToolSet, hasToolCall, stepCountIs, streamText, tool } from 'ai';
 import type { App, TFile } from 'obsidian';
 import { z } from 'zod';
 
@@ -256,7 +256,10 @@ export class AgentClient {
 				system: systemPrompt,
 				prompt: userPrompt,
 				tools,
-				stopWhen: stepCountIs(6),
+				// Stop as soon as the final submission tool runs. Without this the SDK
+				// sends the whole prompt plus tool results back for one more, useless
+				// model turn after the result is already committed.
+				stopWhen: [stepCountIs(6), hasToolCall(mode === 'full' ? 'submit_insights' : 'revise_insights')],
 				abortSignal: signal,
 				maxOutputTokens: settings.maxTokens,
 				temperature: 0.4,
@@ -274,6 +277,12 @@ export class AgentClient {
 						break;
 					case 'error': {
 						const err = part.error instanceof Error ? part.error : new Error(String(part.error));
+						if (submittedSomething) {
+							// The result is already committed; a failure in a later turn
+							// must not turn a finished run into an error.
+							console.warn('[insights] stream error after submission (ignored):', err);
+							break;
+						}
 						console.error('[insights] stream error:', err);
 						callbacks.onThinkingStep?.({ kind: 'error', message: err.message, at: Date.now() });
 						callbacks.onError(err);
