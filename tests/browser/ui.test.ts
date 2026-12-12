@@ -6,6 +6,7 @@ import { CATEGORY_LABELS } from '../../src/ui/labels';
 import { ALL_CATEGORIES, type Insight, type InsightCategory } from '../../src/types';
 import { DEFAULT_SETTINGS, type InsightsSettings } from '../../src/settings';
 
+import { TFile } from 'obsidian';
 import { makeElement } from '../helpers/obsidianDom';
 
 function makeApp() {
@@ -232,6 +233,26 @@ describe('renderInsightCard (browser/jsdom)', () => {
 		expect(cite?.disabled).toBe(true);
 		expect(cite?.textContent).toContain('gone.md');
 		expect(container.querySelector('.insights-card__fix-group')).toBeNull();
+	});
+
+	it('offers Auto-fix instead of a blind Apply for a vault-note fix', () => {
+		const target = new TFile('other.md');
+		const app = {
+			vault: { getAbstractFileByPath: (path: string) => (path === 'other.md' ? target : null) },
+			workspace: { getActiveViewOfType: () => null, iterateAllLeaves: (_cb: unknown) => {} },
+		} as never;
+		renderInsightCard(container, {
+			insight: makeInsight({
+				source: { kind: 'vault-note', path: 'other.md', from: 1, to: 1 },
+				fix: { from: 1, to: 1, newText: 'overwrite', description: 'Rewrite other note' },
+			}),
+			app, notePath: 'current.md', parent: makeParent(),
+			getSettings: () => makeSettings(), onDismiss: vi.fn(),
+		});
+		expect(container.querySelector('.insights-card__apply-btn')).toBeNull();
+		const autofix = container.querySelector('.insights-card__autofix-btn');
+		expect(autofix?.textContent).toContain('Auto-fix');
+		expect(autofix?.textContent).not.toContain('Rewrite other note');
 	});
 
 	it('renders fix controls when insight has a fix', () => {

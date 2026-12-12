@@ -245,7 +245,12 @@ export class RunnerCommitter {
 	private sanitizeCurrentNoteFixes(insights: Insight[], lines: string[]): Insight[] {
 		const lineCount = lines.length;
 		return insights.map((ins) => {
-			if (ins.source.kind !== 'current-note' || !ins.fix) return ins;
+			if (!ins.fix) return ins;
+			// A vault-note fix names lines of another note that the run never
+			// snapshotted, so there is no anchor text to verify before editing it.
+			// Applying it would replace those lines by number alone. Drop it; the
+			// card offers Auto-fix, which re-reads the note and applies strictly.
+			if (ins.source.kind !== 'current-note') return { ...ins, fix: undefined, fixAnchorText: undefined };
 			if (isValidCurrentNoteFixRange(ins.fix, lineCount)) {
 				return { ...ins, fixAnchorText: lines.slice(ins.fix.from - 1, ins.fix.to).join('\n') };
 			}

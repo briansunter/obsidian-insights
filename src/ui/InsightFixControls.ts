@@ -31,7 +31,10 @@ export function renderFixControls(
 		disposed = true;
 		controller.abort();
 	};
-	const hasFix = !!insight.fix;
+	// Only current-note fixes carry anchor text the apply step can verify. A
+	// vault-note fix would edit another note by line number alone, so offer
+	// Auto-fix (which re-reads the target and applies strictly) instead.
+	const hasFix = !!insight.fix && insight.source.kind === 'current-note';
 	const isOtherNote = editPath !== currentNotePath;
 
 	const baseLabel = hasFix
@@ -97,7 +100,7 @@ export function renderFixControls(
 	};
 
 	const runFlow = async (guidance?: string): Promise<boolean> => {
-		let fix: InsightFix | undefined = guidance ? undefined : insight.fix;
+		let fix: InsightFix | undefined = guidance || !hasFix ? undefined : insight.fix;
 		let anchorForApply = insight.fixAnchorText ?? (insight.currentAnchorText || undefined);
 		let anchorRangeForApply = insight.fixAnchorText !== undefined && fix ? fix : insight.source;
 		try {

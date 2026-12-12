@@ -17,8 +17,8 @@ import type { Insight, InsightFix, ReviseOps } from '../../src/types';
  * different line than the model cited. commitFull and commitRevise now sanitize
  * current-note fixes at commit time: an out-of-range fix is stripped (the
  * insight is kept) so no unsafe one-click edit is ever stored. vault-note fixes
- * are left untouched — their edit path may be the vault note, not the active
- * note, so their range is never compared to the active note's line count.
+ * are always stripped: the run never snapshots the other note's lines, so the
+ * edit could not be verified against its current content before applying.
  *
  * commitFull and commitRevise are reached via an internals cast, like the
  * fullCommit and citationProvenance tests reach them. textAtStart drives the
@@ -232,7 +232,7 @@ describe('commitFull current-note fix hardening', () => {
 		expect(byId.get('invalid-fix')!.fix).toBeUndefined();
 	});
 
-	it('leaves vault-note fixes untouched (their edit path may be the vault note)', () => {
+	it('strips vault-note fixes because their target lines cannot be verified', () => {
 		const { app, store, runner } = makeRunner();
 		seedVaultFile(app, 'vault/real.md', 'real content');
 		const farOutOfActiveBounds = fix(1, 9999);
@@ -242,8 +242,9 @@ describe('commitFull current-note fix hardening', () => {
 		]);
 
 		expect(ok).toBe(true);
-		// The fix range is NOT compared to the active note's line count.
-		expect(insightById(store).get('vf')!.fix).toEqual(farOutOfActiveBounds);
+		// The insight is kept, but its unverifiable one-click edit is not.
+		expect(insightById(store).get('vf')).toBeDefined();
+		expect(insightById(store).get('vf')!.fix).toBeUndefined();
 	});
 });
 
@@ -355,7 +356,7 @@ describe('commitRevise current-note fix hardening', () => {
 		expect(committed.get('legacy')!.fix).toBeUndefined();
 	});
 
-	it('leaves vault-note fixes untouched on revise (path may be the vault note)', () => {
+	it('strips vault-note fixes on revise because their target lines cannot be verified', () => {
 		const { app, store, runner } = makeRunner();
 		seedVaultFile(app, 'vault/real.md', 'real content');
 		const farOutOfActiveBounds = fix(1, 9999);
@@ -372,7 +373,8 @@ describe('commitRevise current-note fix hardening', () => {
 		);
 
 		expect(ok).toBe(true);
-		expect(insightById(store).get('vf')!.fix).toEqual(farOutOfActiveBounds);
+		expect(insightById(store).get('vf')).toBeDefined();
+		expect(insightById(store).get('vf')!.fix).toBeUndefined();
 	});
 	it('keeps distinct vault citations during revision when their anchor text is empty', () => {
 		const { app, store, runner } = makeRunner();

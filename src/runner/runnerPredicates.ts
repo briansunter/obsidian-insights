@@ -91,9 +91,9 @@ export function isValidCurrentNoteRange(
  * invariants as `isValidCurrentNoteRange`, named for the fix so call sites read
  * their intent; `newText`/`description` are not consulted — only the cited range.
  *
- * Only current-note fixes are bounded here. A vault-note insight's fix may edit
- * the vault note it points at, so its range is never compared to the active
- * note's line count — vault-note fixes pass through untouched.
+ * Only current-note fixes are bounded here. Vault-note fixes are stripped at
+ * commit (see RunnerCommitter.sanitizeCurrentNoteFixes) because their target
+ * lines cannot be verified before applying.
  */
 export function isValidCurrentNoteFixRange(
 	fix: Pick<InsightFix, 'from' | 'to'>,
