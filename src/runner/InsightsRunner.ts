@@ -59,7 +59,7 @@ export class InsightsRunner {
 			store: deps.store,
 			snapshotByPath: this.snapshotByPath,
 			lastFullAtByPath: this.lastFullAtByPath,
-			ensureRunTextStillCurrent: (runCtx) => this.ensureRunTextStillCurrent(runCtx),
+			currentTextForRun: (runCtx) => this.editorTextForPath(runCtx.notePath),
 			ensureRunNoteStillActive: (runCtx) => this.ensureRunNoteStillActive(runCtx),
 		});
 	}
@@ -319,18 +319,6 @@ export class InsightsRunner {
 	private commitRevise(runCtx: RunCtx, ops: ReviseOps, settings: InsightsSettings, baseInsights: Insight[]): boolean {
 		return this.committer.commitRevise(runCtx, ops, settings, baseInsights);
 	}
-	private ensureRunTextStillCurrent(runCtx: RunCtx): boolean {
-		const current = this.editorTextForPath(runCtx.notePath);
-		if (current === null || current === runCtx.textAtStart) return true;
-		runCtx.skippedReason = 'Note changed while insights were generating; ignored stale results.';
-		this.deps.store.pushThinkingStep({
-			kind: 'text',
-			text: runCtx.skippedReason,
-			at: Date.now(),
-		});
-		return false;
-	}
-
 	/**
 	 * The path of the current Markdown note, for the commit-guard equality check.
 	 *

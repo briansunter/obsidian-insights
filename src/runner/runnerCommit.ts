@@ -7,13 +7,15 @@ import {
 	isValidCurrentNoteRange,
 } from './runnerPredicates';
 import type { RunCtx, RunSnapshot } from './runnerTypes';
+import { reanchor } from './reanchor';
 
 export interface RunnerCommitterDeps {
 	app: App;
 	store: InsightsStore;
 	snapshotByPath: Map<string, RunSnapshot>;
 	lastFullAtByPath: Map<string, number>;
-	ensureRunTextStillCurrent: (runCtx: RunCtx) => boolean;
+	/** The run note's live editor text, or null when no editor shows it. */
+	currentTextForRun: (runCtx: RunCtx) => string | null;
 	ensureRunNoteStillActive: (runCtx: RunCtx) => boolean;
 }
 
@@ -60,7 +62,7 @@ export class RunnerCommitter {
 		const now = Date.now();
 		pruneExpiredFullRuns(this.deps.lastFullAtByPath, now, settings.cooldownAfterFullMs);
 		this.deps.lastFullAtByPath.set(runCtx.notePath, now);
-		this.deps.store.replaceInsights(capped, runCtx.notePath, settings.model, 'full');
+		this.deps.store.replaceInsights(this.forCurrentText(runCtx, capped, settings), runCtx.notePath, settings.model, 'full');
 		return true;
 	}
 
@@ -183,7 +185,7 @@ export class RunnerCommitter {
 			lastRunAt: Date.now(),
 			lastMode: 'revise',
 		});
-		this.deps.store.replaceInsights(dedupedAndCapped, runCtx.notePath, settings.model, 'revise');
+		this.deps.store.replaceInsights(this.forCurrentText(runCtx, dedupedAndCapped, settings), runCtx.notePath, settings.model, 'revise');
 		this.deps.store.pushThinkingStep({
 			kind: 'ops',
 			drop: dropSet.size,
@@ -202,11 +204,26 @@ export class RunnerCommitter {
 	}
 
 	private canCommit(runCtx: RunCtx): boolean {
-		return (
-			!runCtx.signal.aborted &&
-			this.deps.ensureRunTextStillCurrent(runCtx) &&
-			this.deps.ensureRunNoteStillActive(runCtx)
-		);
+		return !runCtx.signal.aborted && this.deps.ensureRunNoteStillActive(runCtx);
+	}
+
+	/**
+	 * The insights to display for the run's note. The snapshot always keeps the
+	 * text the run was generated against, so the next run diffs from it. When
+	 * the user kept typing during the run, the displayed insights are re-anchored
+	 * onto the live text instead of being thrown away: anchors that no longer
+	 * exist are marked stale (and lose their fix), and fixes only move with an
+	 * exact anchor match. Applying a fix still verifies its anchor text.
+	 */
+	private forCurrentText(runCtx: RunCtx, insights: Insight[], settings: InsightsSettings): Insight[] {
+		const current = this.deps.currentTextForRun(runCtx);
+		if (current === null || current === runCtx.textAtStart) return insights;
+		this.deps.store.pushThinkingStep({
+			kind: 'text',
+			text: 'Note changed while insights were generating; re-anchored results to the current text.',
+			at: Date.now(),
+		});
+		return reanchor(insights, current, { driftThreshold: settings.driftThreshold }).insights;
 	}
 
 	private filterExistingVaultSources(insights: Insight[]): Insight[] {
