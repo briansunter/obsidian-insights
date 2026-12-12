@@ -21,5 +21,8 @@ export function requireManifestIdentity(manifest) {
 	if (manifest.id !== pluginId) {
 		throw new Error(`manifest.json id must remain ${pluginId}`);
 	}
+	if (manifest.isDesktopOnly !== true) {
+		throw new Error("manifest.json must declare isDesktopOnly while the plugin uses the desktop network adapter");
+	}
 	requireVersion(manifest.minAppVersion, "manifest.json minAppVersion");
 }

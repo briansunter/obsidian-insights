@@ -10,7 +10,12 @@ async function fixture() {
 	const cwd = await mkdtemp(resolve(tmpdir(), "insights-release-"));
 	const files = {
 		"package.json": { version: "0.1.5" },
-		"manifest.json": { id: "writing-insights", version: "0.1.5", minAppVersion: "1.13.0" },
+		"manifest.json": {
+			id: "writing-insights",
+			version: "0.1.5",
+			minAppVersion: "1.13.0",
+			isDesktopOnly: true,
+		},
 		"versions.json": { "0.1.4": "1.13.0", "0.1.5": "1.13.0" },
 	};
 	for (const [file, value] of Object.entries(files)) {
@@ -36,6 +41,10 @@ test("checks the exact tag and rejects invalid metadata without repairing it", a
 		expect(result.exitCode).not.toBe(0);
 		expect(result.stderr.toString()).toContain("versions.json must map 0.1.5 to 1.13.0");
 		expect(await Bun.file(metadata).text()).toBe('{"0.1.4":"1.13.0"}');
+		const manifest = resolve(cwd, "manifest.json");
+		const desktopRelease = (await Bun.file(manifest).json()) as Record<string, unknown>;
+		await Bun.write(manifest, JSON.stringify({ ...desktopRelease, isDesktopOnly: false }));
+		expect(run(cwd, check).stderr.toString()).toContain("isDesktopOnly");
 	} finally {
 		await rm(cwd, { recursive: true, force: true });
 	}
