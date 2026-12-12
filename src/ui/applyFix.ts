@@ -56,7 +56,12 @@ async function doApplyFix(
 
 	const anchorText = opts.anchorText;
 	const anchorFrom = opts.anchorRange?.from ?? fix.from;
-	if (opts.strictAnchor && anchorText !== undefined && !anchorText.trim()) {
+	// Strict mode must fail closed: without anchor text there is nothing to
+	// verify, and the edit would replace lines by number alone.
+	if (opts.strictAnchor && anchorText === undefined) {
+		return { ok: false, reason: 'The cited text could not be verified. Generate a new fix.' };
+	}
+	if (opts.strictAnchor && !anchorText!.trim()) {
 		// Blank lines are indistinguishable. Only accept the original position.
 		if (!isValidCurrentNoteRange({ from, to }, lineCount)) return { ok: false, reason: 'The cited lines have changed.' };
 		const actual = Array.from({ length: to - from + 1 }, (_, i) => editor.getLine(from - 1 + i)).join('\n');

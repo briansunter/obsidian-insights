@@ -61,6 +61,8 @@ describe('applyFix cancellation', () => {
 		{ from: 2, to: 3, anchor: undefined },
 		{ from: 1, to: 1, anchor: '  ' },
 		{ from: 1, to: 1, anchor: 'original draft' },
+		// In-bounds target with no anchor: strict mode must not edit blind.
+		{ from: 1, to: 1, anchor: undefined },
 	])('rejects a missing or changed target instead of replacing unrelated text', async ({ from, to, anchor }) => {
 		const app = new App();
 		const view = new MarkdownView();
