@@ -39,7 +39,15 @@ export interface RunnerDeps {
 	app: App;
 	store: InsightsStore;
 	getSettings: () => InsightsSettings;
+	/** Overall time limit for one agent run, in ms. Defaults to RUN_TIMEOUT_MS. */
+	runTimeoutMs?: number;
 }
+
+/** A stalled provider stream must not pin the sidebar in "generating" forever. */
+export const RUN_TIMEOUT_MS = 3 * 60_000;
+/** First pause for automatic runs after a failed automatic run; doubles per failure. */
+export const AUTO_RETRY_BASE_MS = 60_000;
+export const AUTO_RETRY_MAX_MS = 10 * 60_000;
 
 export class InsightsRunner {
 	private deps: RunnerDeps;
@@ -51,6 +59,14 @@ export class InsightsRunner {
 	// and write so the map cannot grow unboundedly across a session.
 	private lastFullAtByPath = new Map<string, number>();
 	private committer: RunnerCommitter;
+	// The run currently talking to the provider, so an automatic trigger for the
+	// same note can wait for it instead of aborting tokens already paid for.
+	private inflight: { notePath: string; done: Promise<void> } | null = null;
+	private editWaiting = false;
+	// Automatic runs back off after failures (bad key, quota, rate limit) so each
+	// pause in typing does not send another doomed request.
+	private autoFailures = 0;
+	private autoBlockedUntil = 0;
 
 	constructor(deps: RunnerDeps) {
 		this.deps = deps;
@@ -77,6 +93,28 @@ export class InsightsRunner {
 			if (force) {
 				store.failRun('No markdown note open. Open a note in the main pane and try again.');
 			}
+			return;
+		}
+
+		if (!force && this.inflight?.notePath === file.path) {
+			// Let the in-flight run finish (its results are re-anchored onto the
+			// newer text), then review what changed since. Only one trigger waits;
+			// later ones are covered because it reads the editor when it resumes.
+			if (this.editWaiting) return;
+			this.editWaiting = true;
+			try {
+				await this.inflight.done;
+			} finally {
+				this.editWaiting = false;
+			}
+			if (this.findTargetMarkdownView()?.file?.path !== file.path) return;
+			return this.run(opts);
+		}
+
+		if (!force && Date.now() < this.autoBlockedUntil) {
+			console.debug('[insights] automatic run backing off after a failure', {
+				retryInMs: this.autoBlockedUntil - Date.now(),
+			});
 			return;
 		}
 
@@ -152,6 +190,15 @@ export class InsightsRunner {
 		this.currentController?.abort();
 		const controller = new AbortController();
 		this.currentController = controller;
+		let timedOut = false;
+		const timeoutMs = this.deps.runTimeoutMs ?? RUN_TIMEOUT_MS;
+		const timer = window.setTimeout(() => {
+			timedOut = true;
+			controller.abort();
+		}, timeoutMs);
+		let finishInflight!: () => void;
+		const inflight = { notePath: file.path, done: new Promise<void>((resolve) => { finishInflight = resolve; }) };
+		this.inflight = inflight;
 
 		const runCtx: RunCtx = {
 			startedAt: Date.now(),
@@ -199,7 +246,7 @@ export class InsightsRunner {
 			},
 			onError: (err: Error) => {
 				if (runCtx.signal.aborted) return;
-				store.failRun(err.message);
+				this.failRun(err.message, force);
 			},
 			onDone: () => {
 				if (runCtx.signal.aborted) return;
@@ -207,10 +254,12 @@ export class InsightsRunner {
 					if (runCtx.skippedReason) {
 						store.abortRun();
 					} else {
-						store.failRun('The model finished without returning usable insights.');
+						this.failRun('The model finished without returning usable insights.', force);
 					}
 					return;
 				}
+				this.autoFailures = 0;
+				this.autoBlockedUntil = 0;
 				store.finishRun(runCtx.mode);
 			},
 		};
@@ -247,10 +296,37 @@ export class InsightsRunner {
 				});
 			}
 		} finally {
+			window.clearTimeout(timer);
 			if (this.currentController === controller) {
 				this.currentController = null;
 			}
+			if (this.inflight === inflight) this.inflight = null;
+			finishInflight();
+			if (timedOut && store.getState().notePath === file.path) {
+				// The agent returns silently on abort, so settle the status here.
+				if (runCtx.committed) store.finishRun(runCtx.mode);
+				else this.failRun(`The provider did not finish within ${Math.round(timeoutMs / 1000)} seconds.`, force);
+			}
 		}
+	}
+
+	/** Clears the automatic-run backoff, e.g. after the user changes settings. */
+	resetAutoRetry(): void {
+		this.autoFailures = 0;
+		this.autoBlockedUntil = 0;
+	}
+
+	private failRun(message: string, manual: boolean): void {
+		if (manual) {
+			this.deps.store.failRun(message);
+			return;
+		}
+		const delay = Math.min(AUTO_RETRY_BASE_MS * 2 ** this.autoFailures, AUTO_RETRY_MAX_MS);
+		this.autoFailures++;
+		this.autoBlockedUntil = Date.now() + delay;
+		this.deps.store.failRun(
+			`${message} Automatic reviews pause for ${Math.round(delay / 60_000)} min; use Regenerate to retry now.`,
+		);
 	}
 
 	abort(): void {
