@@ -89,6 +89,25 @@ describe('automatic run coalescing', () => {
 	});
 });
 
+describe('automatic run coalescing after abort', () => {
+	it('a waiting trigger gives up when the runner is aborted (note switch or unload)', async () => {
+		const { runner, internals } = setup();
+		const calls: AgentOpts[] = [];
+		internals.agent = {
+			run: (opts) => {
+				calls.push(opts);
+				return new Promise<void>((resolve) => opts.signal.addEventListener('abort', () => resolve()));
+			},
+		};
+		const first = runner.run({ reason: 'edit' });
+		await Promise.resolve();
+		const waiting = runner.run({ reason: 'edit' });
+		runner.abort();
+		await Promise.all([first, waiting]);
+		expect(calls).toHaveLength(1);
+	});
+});
+
 describe('automatic run backoff', () => {
 	it('skips automatic runs after a failure until the backoff elapses', async () => {
 		vi.useFakeTimers({ toFake: ['Date'] });
@@ -143,6 +162,32 @@ describe('automatic run backoff', () => {
 });
 
 describe('run timeout', () => {
+	it('does not touch the status of a run that superseded it', async () => {
+		vi.useFakeTimers();
+		const { runner, store, internals } = setup({}, 1000);
+		const calls: AgentOpts[] = [];
+		internals.agent = {
+			run: (opts) => {
+				calls.push(opts);
+				if (calls.length === 1) {
+					// Ignore the abort for a while, as a slow stream teardown would.
+					return new Promise<void>((resolve) => setTimeout(resolve, 5000));
+				}
+				return new Promise<void>(() => {});
+			},
+		};
+		const first = runner.run({ force: true, reason: 'manual' });
+		await Promise.resolve();
+		void runner.run({ force: true, reason: 'manual' });
+		await Promise.resolve();
+		expect(calls).toHaveLength(2);
+		// Past the first run's timeout; it was already aborted by the second run.
+		await vi.advanceTimersByTimeAsync(5000 - 1);
+		vi.advanceTimersByTime(1);
+		await first;
+		expect(store.getState().status.kind).toBe('generating');
+	});
+
 	it('aborts a stalled run and reports an error', async () => {
 		const { runner, store, internals } = setup({}, 20);
 		let signal: AbortSignal | undefined;

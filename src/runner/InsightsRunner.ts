@@ -61,8 +61,10 @@ export class InsightsRunner {
 	private committer: RunnerCommitter;
 	// The run currently talking to the provider, so an automatic trigger for the
 	// same note can wait for it instead of aborting tokens already paid for.
-	private inflight: { notePath: string; done: Promise<void> } | null = null;
-	private editWaiting = false;
+	private inflight: { notePath: string; done: Promise<void>; waiting: boolean } | null = null;
+	// Bumped by abort() (note switch, unload) so a trigger waiting on the
+	// aborted run gives up instead of starting a new request afterwards.
+	private abortEpoch = 0;
 	// Automatic runs back off after failures (bad key, quota, rate limit) so each
 	// pause in typing does not send another doomed request.
 	private autoFailures = 0;
@@ -96,17 +98,16 @@ export class InsightsRunner {
 			return;
 		}
 
-		if (!force && this.inflight?.notePath === file.path) {
+		const running = this.inflight;
+		if (!force && running?.notePath === file.path) {
 			// Let the in-flight run finish (its results are re-anchored onto the
 			// newer text), then review what changed since. Only one trigger waits;
 			// later ones are covered because it reads the editor when it resumes.
-			if (this.editWaiting) return;
-			this.editWaiting = true;
-			try {
-				await this.inflight.done;
-			} finally {
-				this.editWaiting = false;
-			}
+			if (running.waiting) return;
+			running.waiting = true;
+			const epoch = this.abortEpoch;
+			await running.done;
+			if (epoch !== this.abortEpoch) return;
 			if (this.findTargetMarkdownView()?.file?.path !== file.path) return;
 			return this.run(opts);
 		}
@@ -193,11 +194,16 @@ export class InsightsRunner {
 		let timedOut = false;
 		const timeoutMs = this.deps.runTimeoutMs ?? RUN_TIMEOUT_MS;
 		const timer = window.setTimeout(() => {
+			if (controller.signal.aborted) return;
 			timedOut = true;
 			controller.abort();
 		}, timeoutMs);
 		let finishInflight!: () => void;
-		const inflight = { notePath: file.path, done: new Promise<void>((resolve) => { finishInflight = resolve; }) };
+		const inflight = {
+			notePath: file.path,
+			done: new Promise<void>((resolve) => { finishInflight = resolve; }),
+			waiting: false,
+		};
 		this.inflight = inflight;
 
 		const runCtx: RunCtx = {
@@ -258,8 +264,7 @@ export class InsightsRunner {
 					}
 					return;
 				}
-				this.autoFailures = 0;
-				this.autoBlockedUntil = 0;
+				this.resetAutoRetry();
 				store.finishRun(runCtx.mode);
 			},
 		};
@@ -297,16 +302,21 @@ export class InsightsRunner {
 			}
 		} finally {
 			window.clearTimeout(timer);
-			if (this.currentController === controller) {
+			const stillCurrent = this.currentController === controller;
+			if (stillCurrent) {
 				this.currentController = null;
 			}
 			if (this.inflight === inflight) this.inflight = null;
-			finishInflight();
-			if (timedOut && store.getState().notePath === file.path) {
+			if (timedOut && stillCurrent && store.getState().notePath === file.path) {
 				// The agent returns silently on abort, so settle the status here.
-				if (runCtx.committed) store.finishRun(runCtx.mode);
-				else this.failRun(`The provider did not finish within ${Math.round(timeoutMs / 1000)} seconds.`, force);
+				if (runCtx.committed) {
+					this.resetAutoRetry();
+					store.finishRun(runCtx.mode);
+				} else {
+					this.failRun(`The provider did not finish within ${Math.round(timeoutMs / 1000)} seconds.`, force);
+				}
 			}
+			finishInflight();
 		}
 	}
 
@@ -330,6 +340,7 @@ export class InsightsRunner {
 	}
 
 	abort(): void {
+		this.abortEpoch++;
 		this.currentController?.abort();
 		this.currentController = null;
 	}
