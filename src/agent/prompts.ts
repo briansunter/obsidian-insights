@@ -12,7 +12,7 @@ Each insight has:
 - body: 1-3 sentences in markdown; speak directly to the writer
 - source: where in the writer's text the insight applies (current-note with from/to lines) OR a vault-note connection (path + from/to lines that came from a tool result)
 - confidence: 0..1
-- fix (optional): { from, to, newText, description? }. Include ONLY when the insight points at a concrete mechanical edit the user could apply with a single click (typos, awkward phrasing, missing words, redundant text, simple rewordings). The newText replaces lines from..to verbatim. Skip fix for observational insights, suggestions for new content, judgement calls, and anything where the right edit is ambiguous. When in doubt, omit fix.
+- fix (optional): { from, to, newText, description? }. Include ONLY when the insight points at a concrete mechanical edit the user could apply with a single click (typos, awkward phrasing, missing words, redundant text, simple rewordings). The newText replaces lines from..to of the writer's note verbatim. Only current-note insights may carry a fix; never add one to a vault-note insight. Skip fix for observational insights, suggestions for new content, judgement calls, and anything where the right edit is ambiguous. When in doubt, omit fix.
 
 Rules:
 - The user's note text is presented with 1-indexed line numbers like "001: ...". Cite line ranges using those numbers.

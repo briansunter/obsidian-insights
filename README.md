@@ -37,9 +37,9 @@ The plugin sends data to the LLM provider configured in settings only during an 
 A run can send:
 
 - the active note's full text, its path, the cursor line, and your guidance;
-- for the draft, the notes it links to directly, and other notes open in the workspace: their paths, text the model asks to read (up to whole notes), frontmatter properties, headings, tags, outgoing and incoming link lists (including names of unresolved links), and modification times.
+- for the draft, the notes it links to directly, and other notes open in the workspace: their paths, text the model asks to read (up to whole notes), frontmatter properties, headings, tags, outgoing and incoming link lists (including names of unresolved links), word and line counts, and creation and modification times.
 
-An auto-fix sends the insight, the cited lines, and up to four lines around them from the note being edited. API keys are stored in this vault's plugin data.
+An auto-fix sends the insight, any guidance you type for it, the cited lines, and up to four lines around them from the note being edited. API keys are stored in this vault's plugin data.
 
 Vault search runs inside Obsidian. The plugin collects no telemetry.
 
