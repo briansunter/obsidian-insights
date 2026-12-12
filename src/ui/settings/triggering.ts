@@ -12,32 +12,6 @@ export function renderTriggeringSettings(host: SettingsSectionHost): void {
 	});
 
 	rows.push({
-		name: 'Auto-run on edit',
-		desc: 'Send the open note and any vault excerpts used for insights to your selected provider after you stop typing.',
-		render: (setting) => {
-			setting.addToggle((t) =>
-					t.setValue(plugin.settings.autoRun).onChange(async (v) => {
-						plugin.settings.autoRun = v;
-						await persistSettings();
-					}),
-				);
-		},
-	});
-
-	rows.push({
-		name: 'Pause',
-		desc: 'Pause all insight generation. Persists across sessions. Manual regenerate still works.',
-		render: (setting) => {
-			setting.addToggle((t) =>
-					t.setValue(plugin.settings.paused).onChange(async (v) => {
-						plugin.settings.paused = v;
-						await persistSettings();
-					}),
-				);
-		},
-	});
-
-	rows.push({
 		name: 'Debounce (ms)',
 		desc: 'How long to wait after you stop typing before auto-running. Default 10000 (10s) — keeps token costs down and avoids interrupting flow. Lower for faster feedback.',
 		render: (setting) => {
