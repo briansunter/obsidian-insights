@@ -32,7 +32,14 @@ Expand **Guidance and filters** to steer the next run or choose which categories
 
 ## Privacy
 
-The plugin sends data only when an insight run or auto-fix run is triggered. The active note text, default guidance, and any vault note slices fetched through tools may be sent to the LLM provider configured in settings. API keys are stored in this vault's plugin data.
+The plugin sends data to the LLM provider configured in settings only during an insight run or an auto-fix. With **Auto-run on edit** enabled (the default for new installations), a pause in typing starts a run automatically; pause the plugin or turn the setting off to send only when you choose **Regenerate**.
+
+A run can send:
+
+- the active note's full text, its path, the cursor line, and your guidance;
+- for the draft, the notes it links to directly, and other notes open in the workspace: their paths, text the model asks to read (up to whole notes), frontmatter properties, headings, tags, outgoing and incoming link lists (including names of unresolved links), and modification times.
+
+An auto-fix sends the insight, the cited lines, and up to four lines around them from the note being edited. API keys are stored in this vault's plugin data.
 
 Vault search runs inside Obsidian. The plugin collects no telemetry.
 
@@ -43,7 +50,7 @@ Provider accounts are separate. Your provider may charge for generation. When yo
 - Obsidian desktop.
 - Node.js 22.13 or newer and Bun for development.
 - An API key for the selected LLM provider.
-- Connections use the built-in keyword search across the draft, its directly linked Markdown notes, and other open Markdown notes. Limit its scope in the vault search settings.
+- Connections use the built-in keyword search across the draft, its directly linked Markdown notes, and other open Markdown notes. The vault search settings cap how many files and how large a file keyword search scans; close notes you don't want included.
 
 ## Development
 
