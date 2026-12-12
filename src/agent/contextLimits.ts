@@ -19,7 +19,7 @@ export interface ExcerptLimits {
 
 /** Zero-based index of the closing frontmatter delimiter, or -1 when there is none. */
 export function frontmatterEnd(lines: readonly string[]): number {
-	if (lines.length === 0 || lines[0]!.trimEnd() !== '---') return -1;
+	if (lines.length === 0 || lines[0]!.replace(/^\uFEFF/, '').trimEnd() !== '---') return -1;
 	for (let i = 1; i < lines.length; i++) {
 		const line = lines[i]!.trimEnd();
 		if (line === '---' || line === '...') return i;
@@ -78,7 +78,8 @@ export function selectNoteLines(
 	lines: readonly string[],
 	opts: { maxChars: number; cursorLine: number; focusLines?: readonly number[] },
 ): Set<number> | null {
-	const total = lines.reduce((sum, line) => sum + lineCost(line), 0);
+	// The last line has no trailing line break.
+	const total = lines.reduce((sum, line) => sum + lineCost(line), 0) - 1;
 	if (total <= opts.maxChars) return null;
 
 	const clamp = (n: number) => Math.max(0, Math.min(lines.length - 1, n));
@@ -115,6 +116,20 @@ export function selectNoteLines(
 		}
 	}
 	return chosen;
+}
+
+/**
+ * Shortens any single line longer than half the cap, so one huge paragraph
+ * (for example the one holding the cursor) is cut instead of being skipped
+ * entirely. Only used once a note is over the cap.
+ */
+export function longLineLimit(maxChars: number): number {
+	return Math.max(1, Math.floor(maxChars / 2));
+}
+
+export function shortenLongLines(lines: readonly string[], maxChars: number): string[] {
+	const limit = longLineLimit(maxChars);
+	return lines.map((line) => (line.length > limit ? line.slice(0, limit - 1) + '…' : line));
 }
 
 /**

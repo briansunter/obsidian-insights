@@ -1,7 +1,7 @@
 import type { Insight, InsightCategory, RunRequest } from '../types';
 import type { DiffHunk } from '../util/textDiff';
 import { formatHunksForPrompt } from '../util/textDiff';
-import { OMITTED_FRONTMATTER_LINE, numberLines, redactFrontmatter, selectNoteLines } from './contextLimits';
+import { OMITTED_FRONTMATTER_LINE, numberLines, redactFrontmatter, selectNoteLines, shortenLongLines } from './contextLimits';
 
 export interface NoteLimits {
 	/** Most characters of the active note to send; omit for no cap. */
@@ -65,10 +65,14 @@ export function buildUserPrompt(
 	opts: { maxInsights: number; categoryTargets?: Partial<Record<InsightCategory, number>> } & NoteLimits,
 ): string {
 	const enabled = req.enabledCategories.join(', ');
-	const lines = redactFrontmatter(req.noteText.split('\n'), opts.fullFrontmatter ?? false);
-	const selected = opts.maxNoteChars === undefined
+	let lines = redactFrontmatter(req.noteText.split('\n'), opts.fullFrontmatter ?? false);
+	let selected = opts.maxNoteChars === undefined
 		? null
 		: selectNoteLines(lines, { maxChars: opts.maxNoteChars, cursorLine: req.cursorLine, focusLines: req.focusLines });
+	if (selected && opts.maxNoteChars !== undefined) {
+		lines = shortenLongLines(lines, opts.maxNoteChars);
+		selected = selectNoteLines(lines, { maxChars: opts.maxNoteChars, cursorLine: req.cursorLine, focusLines: req.focusLines });
+	}
 	const numbered = numberLines(lines, selected);
 	const guidance = req.guidance.trim();
 
@@ -98,7 +102,7 @@ export function buildUserPrompt(
 	parts.push('');
 	if (selected) {
 		parts.push('');
-		parts.push('The note is longer than the per-run limit, so only the section around the cursor and the recently edited lines are shown. Comment only on lines that are shown, and cite their exact numbers.');
+		parts.push('The note is longer than the per-run limit, so only the section around the cursor and any recently edited lines are shown, and very long lines end with "…". Comment only on lines that are shown, cite their exact numbers, and do not propose a fix for a line that ends with "…".');
 	}
 	parts.push('Note text (1-indexed line numbers, cite these exact numbers in source.from / source.to):');
 	parts.push('```');
@@ -134,7 +138,7 @@ export function buildRevisePrompt(ctx: ReviseContext): { text: string; truncated
 	parts.push('');
 	parts.push('Existing insights:');
 	for (const ins of existing) {
-		parts.push(formatInsightDigest(ins, staleIds.has(ins.id), driftedIds.has(ins.id)));
+		parts.push(formatInsightDigest(ins, staleIds.has(ins.id), driftedIds.has(ins.id), nextLines));
 	}
 	parts.push('');
 
@@ -171,7 +175,7 @@ export function buildRevisePrompt(ctx: ReviseContext): { text: string; truncated
 	return { text: parts.join('\n'), truncatedHunks: formatted.truncatedHunks };
 }
 
-function formatInsightDigest(ins: Insight, isStale: boolean, isDrifted: boolean): string {
+function formatInsightDigest(ins: Insight, isStale: boolean, isDrifted: boolean, sharedLines: readonly string[]): string {
 	const flags: string[] = [];
 	if (isStale) flags.push('stale');
 	if (isDrifted) flags.push(`drift=${ins.anchorDriftScore.toFixed(2)}`);
@@ -179,7 +183,12 @@ function formatInsightDigest(ins: Insight, isStale: boolean, isDrifted: boolean)
 	const range = ins.source.kind === 'current-note'
 		? `L${ins.source.from}-L${ins.source.to}`
 		: `${ins.source.path}#L${ins.source.from}-L${ins.source.to}`;
-	const preview = ins.currentAnchorText.replace(/\s+/g, ' ').slice(0, 80);
+	// Preview from the shareable text, never the raw anchor, which may be
+	// unshared frontmatter.
+	const anchor = ins.source.kind === 'current-note' && !ins.stale
+		? sharedLines.slice(ins.source.from - 1, ins.source.to).join('\n')
+		: ins.source.kind === 'current-note' ? '' : ins.currentAnchorText;
+	const preview = anchor.replace(/\s+/g, ' ').slice(0, 80);
 	return `[#${short(ins.id)}]${flagStr} ${ins.category} ${range} "${ins.title}" — "${preview}"`;
 }
 

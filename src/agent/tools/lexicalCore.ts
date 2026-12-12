@@ -93,7 +93,9 @@ export async function scoreLexical(deps: LexicalCoreDeps, query: string): Promis
 		const filenameLower = file.basename.toLowerCase();
 		const filenameHit = queryTokens.some((t) => filenameLower.includes(t));
 
-		const lines = content.split('\n');
+		// Score and quote only shareable text, so unshared frontmatter can
+		// neither match a query nor appear in a snippet.
+		const lines = redactFrontmatter(content.split('\n'), deps.fullFrontmatter ?? false);
 		let bestLine = -1;
 		let bestLineScore = 0;
 		for (let i = 0; i < lines.length; i++) {
@@ -116,7 +118,7 @@ export async function scoreLexical(deps: LexicalCoreDeps, query: string): Promis
 
 		const from = bestLine === -1 ? 1 : bestLine + 1;
 		const to = Math.min(lines.length, from + 2);
-		const snippet = redactFrontmatter(lines, deps.fullFrontmatter ?? false).slice(from - 1, to).join('\n');
+		const snippet = lines.slice(from - 1, to).join('\n');
 
 		results.push({ file, score, from, to, snippet: truncate(snippet, 400) });
 	}

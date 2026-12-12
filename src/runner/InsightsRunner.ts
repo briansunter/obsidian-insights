@@ -237,9 +237,12 @@ export class InsightsRunner {
 			const limits = { maxNoteChars: settings.maxNoteChars, fullFrontmatter: settings.sendFullFrontmatter };
 			if (exceedsNoteCap(text, limits)) {
 				// Recent edits are kept alongside the cursor section when the draft is cut.
-				if (snapshot) request.focusLines = diff(snapshot.text, text).map((h) => Math.max(0, h.newFrom - 1));
+				if (snapshot) request.focusLines = editedLines(snapshot.text, text);
+				const what = request.focusLines?.length
+					? 'the section around the cursor and your recent edits'
+					: 'the section around the cursor';
 				store.setNotice(
-					`This note is longer than the ${settings.maxNoteChars.toLocaleString()}-character limit per run, so only the section around the cursor and your recent edits were sent. Change the limit in settings.`,
+					`This note is longer than the ${settings.maxNoteChars.toLocaleString()}-character limit per run, so only ${what} was sent. Change the limit in Settings → Insights → Data sent per run.`,
 				);
 			}
 		}
@@ -451,4 +454,15 @@ export class InsightsRunner {
 	private editorTextForPath(path: string): string | null {
 		return editorTextForPath(this.deps.app, path);
 	}
+}
+
+/** 0-based lines changed since the last run, a few per edit, at most 40. */
+function editedLines(previous: string, next: string): number[] {
+	const out: number[] = [];
+	for (const h of diff(previous, next)) {
+		const first = Math.max(0, h.newFrom - 1);
+		const last = Math.max(first, Math.min(h.newTo - 1, first + 4));
+		for (let i = first; i <= last && out.length < 40; i++) out.push(i);
+	}
+	return out;
 }

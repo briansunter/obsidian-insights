@@ -8,6 +8,8 @@ import {
 } from './runnerPredicates';
 import type { RunCtx, RunSnapshot } from './runnerTypes';
 import { reanchor } from './reanchor';
+import { exceedsNoteCap } from '../agent/prompts';
+import { longLineLimit } from '../agent/contextLimits';
 
 export interface RunnerCommitterDeps {
 	app: App;
@@ -43,14 +45,14 @@ export class RunnerCommitter {
 	commitFull(runCtx: RunCtx, insights: Insight[], settings: InsightsSettings): boolean {
 		if (!this.canCommit(runCtx)) return false;
 
-		// ADR-0004 backstop: a provenance-accepted vault-note path must still point
+		// the citation-provenance rule backstop: a provenance-accepted vault-note path must still point
 		// at a file that exists at commit time. An outgoing-link target may be
 		// unresolved, or the note may have been deleted mid-run.
 		const existing = this.filterExistingVaultSources(insights);
 		const lines = runCtx.textAtStart.split('\n');
 		const lineCount = lines.length;
 		const bounded = this.filterValidCurrentNoteRanges(existing, lineCount);
-		const fixedSanitized = this.sanitizeCurrentNoteFixes(bounded, lines);
+		const fixedSanitized = this.sanitizeCurrentNoteFixes(bounded, lines, settings);
 		const capped = capByConfidence(fixedSanitized, settings.maxInsights);
 
 		this.deps.snapshotByPath.set(runCtx.notePath, {
@@ -176,7 +178,7 @@ export class RunnerCommitter {
 		}
 		for (const a of adds) next.push(a);
 
-		const fixSanitized = this.sanitizeCurrentNoteFixes(next, lines);
+		const fixSanitized = this.sanitizeCurrentNoteFixes(next, lines, settings);
 		const dedupedAndCapped = capByConfidence(dedupeByAnchor(fixSanitized), settings.maxInsights);
 
 		this.deps.snapshotByPath.set(runCtx.notePath, {
@@ -259,8 +261,16 @@ export class RunnerCommitter {
 		return out;
 	}
 
-	private sanitizeCurrentNoteFixes(insights: Insight[], lines: string[]): Insight[] {
+	private sanitizeCurrentNoteFixes(insights: Insight[], lines: string[], settings: InsightsSettings): Insight[] {
 		const lineCount = lines.length;
+		// When the draft was over the per-run cap, lines longer than this were
+		// shown to the model cut short. A fix on them would overwrite text the
+		// model never saw, so such fixes are dropped.
+		const capped = exceedsNoteCap(lines.join('\n'), {
+			maxNoteChars: settings.maxNoteChars,
+			fullFrontmatter: settings.sendFullFrontmatter,
+		});
+		const cutAt = longLineLimit(settings.maxNoteChars);
 		return insights.map((ins) => {
 			if (!ins.fix) return ins;
 			// A vault-note fix names lines of another note that the run never
@@ -268,6 +278,9 @@ export class RunnerCommitter {
 			// Applying it would replace those lines by number alone. Drop it; the
 			// card offers Auto-fix, which re-reads the note and applies strictly.
 			if (ins.source.kind !== 'current-note') return { ...ins, fix: undefined, fixAnchorText: undefined };
+			if (capped && lines.slice(ins.fix.from - 1, ins.fix.to).some((line) => line.length > cutAt)) {
+				return { ...ins, fix: undefined, fixAnchorText: undefined };
+			}
 			if (isValidCurrentNoteFixRange(ins.fix, lineCount)) {
 				return { ...ins, fixAnchorText: lines.slice(ins.fix.from - 1, ins.fix.to).join('\n') };
 			}

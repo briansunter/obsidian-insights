@@ -59,6 +59,10 @@ export async function requestAutoFix(deps: AutoFixDeps): Promise<AutoFixResult |
 		return null;
 	}
 	const currentContent = lines.slice(from - 1, to).join('\n');
+	if (currentContent.length > settings.maxNoteChars) {
+		console.warn('[insights] auto-fix: cited lines exceed the per-run character limit');
+		return null;
+	}
 	const ctxStart = Math.max(1, from - 4);
 	const ctxEnd = Math.min(lines.length, to + 4);
 	const surroundingBefore = ctxStart < from ? shared.slice(ctxStart - 1, from - 1).join('\n') : '';

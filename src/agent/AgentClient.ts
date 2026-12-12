@@ -7,6 +7,7 @@ import type { Insight, ReviseOps, RunRequest, ThinkingStep } from '../types';
 import { cleanInsights, cleanUpdates, extractObservedPaths } from './resultValidation';
 import { pickModel } from './provider';
 import {
+	exceedsNoteCap,
 	SYSTEM_PROMPT_FULL,
 	SYSTEM_PROMPT_REVISE,
 	buildRevisePrompt,
@@ -91,7 +92,7 @@ export class AgentClient {
 		// duplicate must not overwrite the committed result, so it skips the
 		// callbacks and returns an unsuccessful, provenance-free response.
 		let finalSubmitted = false;
-		// ADR-0004: a vault-note citation is valid only when its path was returned
+		// the citation-provenance rule: a vault-note citation is valid only when its path was returned
 		// by a successful vault-tool result in this same run. Vault tools populate
 		// this set via wrapTool (from tool RESULTS — never arguments); the
 		// submit/revise tools read it to drop invented paths before any callback.
@@ -102,9 +103,15 @@ export class AgentClient {
 
 			callbacks.onSearchBackendChange?.('lexical');
 			let candidates: TFile[] | undefined;
-			const getFiles = () => candidates ??= contextNotes(app, request.notePath);
+			const getFiles = () => candidates ??= contextNotes(app, request.notePath, settings.sendFullFrontmatter);
+			// An over-cap draft is sent only in part; tools must not hand the rest
+			// of it to the model, so they skip the draft's own text.
+			const draftCapped = exceedsNoteCap(request.noteText, {
+				maxNoteChars: settings.maxNoteChars,
+				fullFrontmatter: settings.sendFullFrontmatter,
+			});
 			const searchTool = searchVaultLexical({
-				getFiles,
+				getFiles: draftCapped ? () => getFiles().filter((f) => f.path !== request.notePath) : getFiles,
 				app,
 				maxFiles: settings.maxSearchFiles,
 				maxFileSizeKb: settings.maxFileSizeKb,
@@ -134,11 +141,15 @@ export class AgentClient {
 							&& !getFiles().some(file => file.path === args.path)) {
 							return { ok: false, error: 'Choose the draft, a directly linked note, or another open note.' };
 						}
+						if (draftCapped && DRAFT_TEXT_TOOLS.has(name) && args && typeof args === 'object'
+							&& 'path' in args && args.path === request.notePath) {
+							return { ok: false, error: 'The draft is over the per-run limit; use only the lines shown in the prompt.' };
+						}
 						const result = await original(args, ctx);
 						const ok = !!(result && typeof result === 'object' && 'ok' in (result as Record<string, unknown>) && (result as { ok: unknown }).ok);
 						// Record grounded paths from successful vault-tool results only.
 						// The submit/revise tools are excluded so their summaries never
-						// count as provenance (ADR-0004).
+						// count as provenance (the citation-provenance rule).
 						if (ok && !SUBMIT_TOOL_NAMES.has(name)) {
 							for (const p of extractObservedPaths(result)) observedVaultPaths.add(p);
 						}
@@ -392,6 +403,9 @@ function summarizeResult(result: unknown): string {
  * Tool names whose results must NOT establish citation provenance. The submit and
  * revise tools are the run's final output, not vault research — their result
  * objects (accepted/rejected/dropped/updated/added) carry no grounded paths, and
- * ADR-0004 forbids treating them as a source of citations.
+ * the citation-provenance rule forbids treating them as a source of citations.
  */
 const SUBMIT_TOOL_NAMES = new Set(['submit_insights', 'revise_insights']);
+
+/** Tools that return a note's own text or outline. */
+const DRAFT_TEXT_TOOLS = new Set(['read_note', 'get_note_metadata']);

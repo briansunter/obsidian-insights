@@ -2,7 +2,7 @@ import type { Insight, ReviseOps } from '../types';
 import { InsightSchema, RevisedInsightsParams } from './schema';
 
 /**
- * Pure model-output normalization and ADR-0004 citation-provenance helpers.
+ * Pure model-output normalization and the citation-provenance rule citation-provenance helpers.
  * Extracted from AgentClient so it stays focused on stream/run orchestration.
  * These are re-exported from AgentClient for callers and tests.
  */
@@ -80,7 +80,7 @@ export function cleanUpdates(raw: unknown[], provenance?: Set<string>): ReviseOp
 		const result = UpdateSchema.safeParse(item);
 		if (result.success) {
 			const u = result.data;
-			// ADR-0004: an update that sets an explicit vault-note source must cite
+			// the citation-provenance rule: an update that sets an explicit vault-note source must cite
 			// a path observed in a tool result this turn. An update without a source
 			// preserves the existing insight's source (handled in commitRevise) and
 			// is left through untouched.
@@ -104,7 +104,7 @@ export function cleanUpdates(raw: unknown[], provenance?: Set<string>): ReviseOp
 }
 
 /**
- * ADR-0004 provenance: collect every vault-relative path a successful vault-tool
+ * the citation-provenance rule provenance: collect every vault-relative path a successful vault-tool
  * result exposed to the model this turn. Only results with `ok: true` count; a
  * failed result carries no grounded paths.
  *
@@ -119,7 +119,7 @@ export function cleanUpdates(raw: unknown[], provenance?: Set<string>): ReviseOp
 export function extractObservedPaths(result: unknown): string[] {
 	if (!result || typeof result !== 'object') return [];
 	const r = result as Record<string, unknown>;
-	// ADR-0004: only a confirmed-success result (`ok === true`) establishes
+	// the citation-provenance rule: only a confirmed-success result (`ok === true`) establishes
 	// provenance. Missing ok, false, or any other value yields nothing.
 	if (r.ok !== true) return [];
 	const paths = new Set<string>();
@@ -152,7 +152,7 @@ export function extractObservedPaths(result: unknown): string[] {
 
 /**
  * Drop vault-note insights whose path was not observed in a tool result this turn
- * (ADR-0004). current-note insights are never affected.
+ * (the citation-provenance rule). current-note insights are never affected.
  */
 function filterVaultNoteProvenance(insights: Insight[], provenance: Set<string>): Insight[] {
 	const out: Insight[] = [];
