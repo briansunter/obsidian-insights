@@ -24,7 +24,7 @@ If you installed the development build under `obsidian-insights`, disable it fir
 
 ## Using the sidebar
 
-Connect your provider under **Settings → Insights**, then write in a Markdown note. After a pause in typing, Insights reviews your changes and opens its sidebar when feedback is ready. Cards can challenge a claim, suggest another angle, or point to a relevant note. New installations have **Auto-run on edit** enabled. To turn automatic reviews off, open **Settings → Insights** and switch off **Auto-run on edit**, the first setting under **Automatic reviews**; Insights then sends nothing until you select **Generate**. To stop for a while instead, select **Pause** in the sidebar or run the **Toggle pause** command. Existing installations keep their saved preference.
+Connect your provider under **Settings → Insights**, then write in a Markdown note. After a pause in typing, Insights reviews your changes and opens its sidebar when feedback is ready. Cards can challenge a claim, suggest another angle, or point to a relevant note. New installations have **Auto-run on edit** enabled. To turn automatic reviews off, open **Settings → Insights** and switch off **Auto-run on edit**, the first setting under **Automatic reviews**. Insights then sends nothing until you select **Generate** (or **Regenerate**) in the sidebar, run the **Regenerate for active note** command, or use **Auto-fix** on a card. To stop for a while instead, select **Pause** in the sidebar or run the **Toggle pause** command. Existing installations keep their saved preference.
 
 Expand **Guidance and filters** to steer the next run or choose which categories to display. A card’s citation opens its source. **Apply** makes the suggested edit, and **Auto-fix** asks the provider to generate one. Use the editor’s **Undo** command to revert an applied fix.
 
@@ -32,15 +32,15 @@ Expand **Guidance and filters** to steer the next run or choose which categories
 
 ## Privacy
 
-The plugin sends data to the LLM provider configured in settings only during an insight run or an auto-fix. With **Auto-run on edit** enabled (the default for new installations), a pause in typing starts a run automatically. Switch it off under **Settings → Insights → Automatic reviews** to send only when you select **Generate**.
+The plugin sends data to the LLM provider configured in settings only during an insight run or an auto-fix. With **Auto-run on edit** enabled (the default for new installations), a pause in typing starts a run automatically. Switch it off under **Settings → Insights → Automatic reviews** to send only when you select **Generate**, run **Regenerate for active note**, or use **Auto-fix**.
 
-A first or full review sends the active note's path, the cursor line, your guidance and enabled categories, and the note text up to **Max note characters per run** (default 24,000). For a longer draft it sends only the section around the cursor and the lines you edited since the last review, and the sidebar says so. A follow-up review after edits sends the note's path, your guidance and enabled categories, the changed lines with three lines of context, plus the title, line range and the first 80 characters of cited text of each current insight.
+A first or full review sends the active note's path, the cursor line, your guidance, enabled categories and per-category targets, and the note text up to **Max note characters per run** (default 24,000). For a longer draft it sends only the section around the cursor and the lines you edited since the last review, and the sidebar says so; very long lines are cut short, and the model is not given the rest of the draft through its tools. A follow-up review after edits sends the note's path, your guidance and enabled categories, the changed lines with three lines of context, plus each current insight's category, title, line range or linked note path, stale or drift flag, and the first 80 characters of the cited text.
 
 While reviewing, the model can look at the draft, the notes it links to directly, and other notes open in the workspace. For those notes it can receive: paths; excerpts it asks to read, each cut to **Max related-note excerpt characters** (default 4,000); search snippets of up to three lines; up to three lines per note that link to another note; headings; tags; outgoing and incoming link lists (including names of unresolved links); word and line counts; and creation and modification times.
 
-Frontmatter: only the `title`, `tags` and `aliases` properties are sent. Other property lines are replaced with "(frontmatter field not shared)" wherever note text is sent. Turn on **Share full frontmatter** under **Data sent per run** to send every property.
+Frontmatter: only the `title`, `tags` and `aliases` properties are sent. Other property lines are replaced with "(frontmatter field not shared)" wherever note text is sent, are not searched, and notes linked only from those properties are not offered to the model. Turn on **Share full frontmatter** under **Data sent per run** to send every property.
 
-An auto-fix sends the insight's title and text, any guidance you type for it, the cited lines, and up to four lines around them from the note being edited, under the same frontmatter rule. It does not run on lines that are unshared frontmatter. API keys are stored in this vault's plugin data.
+An auto-fix sends the insight's title, text and suggested-fix description, any guidance you type for it, the cited lines, and up to four lines around them from the note being edited, under the same frontmatter rule. It does not run on lines that are unshared frontmatter. API keys are stored in this vault's plugin data.
 
 Vault search runs inside Obsidian. The plugin collects no telemetry.
 

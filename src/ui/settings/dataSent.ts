@@ -22,7 +22,7 @@ export function renderDataSentSettings(host: SettingsSectionHost): void {
 		render: (setting) => {
 			setting.addText((text) =>
 					text.setValue(String(plugin.settings.maxNoteChars)).onChange(async (value) => {
-						const n = parseInt(value, 10);
+						const n = parseInt(value.replace(/[,_\s]/g, ''), 10);
 						if (Number.isFinite(n) && n >= MIN_NOTE_CHARS_CAP && n <= MAX_NOTE_CHARS_CAP) {
 							plugin.settings.maxNoteChars = n;
 							await persistSettings();
@@ -38,7 +38,7 @@ export function renderDataSentSettings(host: SettingsSectionHost): void {
 		render: (setting) => {
 			setting.addText((text) =>
 					text.setValue(String(plugin.settings.maxExcerptChars)).onChange(async (value) => {
-						const n = parseInt(value, 10);
+						const n = parseInt(value.replace(/[,_\s]/g, ''), 10);
 						if (Number.isFinite(n) && n >= MIN_EXCERPT_CHARS && n <= MAX_EXCERPT_CHARS) {
 							plugin.settings.maxExcerptChars = n;
 							await persistSettings();

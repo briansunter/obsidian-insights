@@ -75,7 +75,7 @@ export function renderVaultSearchSettings(host: SettingsSectionHost): void {
 
 	rows.push({
 		name: 'Data sent to your provider',
-		desc: 'When you run Insights, your chosen provider receives the active note, your guidance, and any vault excerpts retrieved for the run.',
+		desc: 'When Insights runs, your chosen provider receives the active note (up to the per-run character limit), your guidance, and capped excerpts of related notes. Frontmatter is limited to title, tags and aliases unless you share it in full.',
 		render: (setting) => { setting.settingEl.addClass('insights-disclosure'); },
 	});
 }
