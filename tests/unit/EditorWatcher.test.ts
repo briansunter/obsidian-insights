@@ -304,3 +304,37 @@ describe('EditorWatcher stop()/start() resets the note baseline', () => {
 		}
 	});
 });
+
+describe('EditorWatcher minDelta across a sidebar detour', () => {
+	it('keeps the edit baseline when focus visits a non-Markdown leaf and returns', () => {
+		vi.useFakeTimers();
+		const settings: InsightsSettings = { ...DEFAULT_SETTINGS, autoRun: true, debounceMs: 1000 };
+		const harness = makeHarness(settings);
+		try {
+			const ws = harness.app.workspace as unknown as MockWorkspace;
+			let text = 'x'.repeat(150);
+			const view = makeMarkdownView('a.md', text);
+			view.editor.getValue = () => text;
+			ws.setActiveView(view);
+
+			// First edit after opening the note reviews it and records the baseline.
+			ws.emit('editor-change', {}, { file: view.file });
+			vi.advanceTimersByTime(settings.debounceMs);
+			expect(harness.reasons).toEqual(['leaf-change', 'edit']);
+
+			// Click into the sidebar, come back to the same note, type one character.
+			ws.emit('active-leaf-change', nonMarkdownLeaf());
+			const leaf = new WorkspaceLeaf();
+			leaf.view = view;
+			ws.emit('active-leaf-change', leaf);
+			text += 'y';
+			ws.emit('editor-change', {}, { file: view.file });
+			vi.advanceTimersByTime(settings.debounceMs);
+			// The return trip reloads the note, but one character is below minDelta.
+			expect(harness.reasons).toEqual(['leaf-change', 'edit', 'leaf-change']);
+		} finally {
+			harness.watcher.stop();
+			vi.useRealTimers();
+		}
+	});
+});

@@ -13,6 +13,10 @@ export class EditorWatcher {
 	private deps: EditorWatcherDeps;
 	private debounced: ReturnType<typeof debounce<['edit']>>;
 	private lastContent: string | null = null;
+	// The note lastContent belongs to. Kept across a detour through a
+	// non-Markdown leaf (such as the Insights sidebar) so returning to the same
+	// note and typing one character does not count as a whole-note change.
+	private lastContentPath: string | null = null;
 	private lastNotePath: string | null = null;
 	private disposers: Array<() => void> = [];
 	private started = false;
@@ -41,6 +45,7 @@ export class EditorWatcher {
 		// note as fresh instead of suppressing it as a duplicate leaf change.
 		this.lastNotePath = null;
 		this.lastContent = null;
+		this.lastContentPath = null;
 		this.started = false;
 	}
 
@@ -70,13 +75,17 @@ export class EditorWatcher {
 		const view = this.deps.app.workspace.getActiveViewOfType(MarkdownView);
 		if (!settings.autoRun || settings.paused || !view?.file || view.file.path !== this.lastNotePath) return;
 		this.lastContent = view.editor.getValue();
+		this.lastContentPath = view.file.path;
 		this.deps.onTrigger('edit');
 	}
 
 	private selectNote(path: string | null): void {
 		if (path === this.lastNotePath) return;
 		this.debounced.cancel();
-		this.lastContent = null;
+		if (path !== null && path !== this.lastContentPath) {
+			this.lastContent = null;
+			this.lastContentPath = null;
+		}
 		this.lastNotePath = path;
 		if (path) this.deps.onTrigger('leaf-change');
 		else this.deps.onLeaveNote?.();
