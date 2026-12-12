@@ -4,19 +4,22 @@ import { AgentClient, type RunCallbacks } from '../../src/agent/AgentClient';
 import { DEFAULT_SETTINGS } from '../../src/settings';
 
 /**
- * Cost guard: the run must stop right after the final submission tool, instead
- * of paying for another model turn once the result is committed. A stream error
- * after a committed submission must not report the run as failed.
+ * Cost guard: the run must stop right after the final submission tool executes,
+ * instead of paying for another model turn once the result is committed. A
+ * submission call that never executed (invalid arguments) must not stop the
+ * loop, so the model can correct itself. A failure after a committed submission
+ * must not report the run as failed.
  */
 type StopCondition = (opts: { steps: Array<{ toolCalls: Array<{ toolName: string }> }> }) => boolean | PromiseLike<boolean>;
 
 interface Bridge {
 	stopWhen: unknown;
 	tools: Record<string, { execute: (args: unknown, ctx: unknown) => Promise<unknown> }> | null;
-	errorAfterSubmit: boolean;
+	submit: string | null;
+	after: 'none' | 'error-part' | 'throw';
 }
 
-const bridge = vi.hoisted((): Bridge => ({ stopWhen: undefined, tools: null, errorAfterSubmit: false }));
+const bridge = vi.hoisted((): Bridge => ({ stopWhen: undefined, tools: null, submit: null, after: 'none' }));
 
 vi.mock('ai', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('ai')>();
@@ -24,13 +27,12 @@ vi.mock('ai', async (importOriginal) => {
 		...actual,
 		streamText: ((opts: { stopWhen?: unknown; tools?: unknown }) => {
 			bridge.stopWhen = opts.stopWhen;
-			bridge.tools = opts.tools as typeof bridge.tools;
+			bridge.tools = opts.tools as Bridge['tools'];
 			return {
 				fullStream: (async function* () {
-					if (bridge.errorAfterSubmit) {
-						await bridge.tools!.submit_insights!.execute({ insights: [] }, {});
-						yield { type: 'error', error: new Error('late failure') };
-					}
+					if (bridge.submit) await bridge.tools![bridge.submit]!.execute({}, {});
+					if (bridge.after === 'error-part') yield { type: 'error', error: new Error('late failure') };
+					if (bridge.after === 'throw') throw new Error('socket closed');
 					yield { type: 'finish', finishReason: 'stop', totalUsage: {} };
 				})(),
 			};
@@ -48,39 +50,46 @@ function callbacks() {
 }
 
 const request = { notePath: 'n.md', noteText: 'text', cursorLine: 0, guidance: '', enabledCategories: ['improvement' as const] };
+const settings = { ...DEFAULT_SETTINGS, apiKey: 'k' };
 
-async function stops(conditions: StopCondition[], toolName: string): Promise<boolean> {
+async function stops(toolName: string): Promise<boolean> {
 	const steps = [{ toolCalls: [{ toolName }] }];
-	for (const c of conditions) if (await c({ steps })) return true;
+	for (const c of bridge.stopWhen as StopCondition[]) if (await c({ steps })) return true;
 	return false;
 }
 
+function runFull(cb: RunCallbacks) {
+	return new AgentClient().run({ mode: 'full', app: new App(), settings, request, signal: new AbortController().signal, callbacks: cb });
+}
+
 describe('AgentClient stop conditions', () => {
-	it('stops after submit_insights on a full run', async () => {
-		bridge.errorAfterSubmit = false;
-		const { cb } = callbacks();
-		await new AgentClient().run({ mode: 'full', app: new App(), settings: { ...DEFAULT_SETTINGS, apiKey: 'k' }, request, signal: new AbortController().signal, callbacks: cb });
-		const conditions = bridge.stopWhen as StopCondition[];
-		expect(Array.isArray(conditions)).toBe(true);
-		expect(await stops(conditions, 'submit_insights')).toBe(true);
-		expect(await stops(conditions, 'read_note')).toBe(false);
+	it('stops once submit_insights has executed on a full run', async () => {
+		Object.assign(bridge, { submit: 'submit_insights', after: 'none' });
+		await runFull(callbacks().cb);
+		expect(Array.isArray(bridge.stopWhen)).toBe(true);
+		expect(await stops('submit_insights')).toBe(true);
 	});
 
-	it('stops after revise_insights on a revise run', async () => {
-		bridge.errorAfterSubmit = false;
-		const { cb } = callbacks();
+	it('keeps going when the submission never executed (e.g. invalid arguments)', async () => {
+		Object.assign(bridge, { submit: null, after: 'none' });
+		await runFull(callbacks().cb);
+		expect(await stops('submit_insights')).toBe(false);
+	});
+
+	it('stops once revise_insights has executed on a revise run', async () => {
+		Object.assign(bridge, { submit: 'revise_insights', after: 'none' });
 		await new AgentClient().run({
-			mode: 'revise', app: new App(), settings: { ...DEFAULT_SETTINGS, apiKey: 'k' }, request,
+			mode: 'revise', app: new App(), settings, request,
 			existing: [], hunks: [], staleIds: new Set(), driftedIds: new Set(),
-			signal: new AbortController().signal, callbacks: cb,
+			signal: new AbortController().signal, callbacks: callbacks().cb,
 		});
-		expect(await stops(bridge.stopWhen as StopCondition[], 'revise_insights')).toBe(true);
+		expect(await stops('revise_insights')).toBe(true);
 	});
 
-	it('finishes a submitted run even if a later turn errors', async () => {
-		bridge.errorAfterSubmit = true;
+	it.each(['error-part', 'throw'] as const)('finishes a submitted run even if a later turn fails (%s)', async (after) => {
+		Object.assign(bridge, { submit: 'submit_insights', after });
 		const { seen, cb } = callbacks();
-		await new AgentClient().run({ mode: 'full', app: new App(), settings: { ...DEFAULT_SETTINGS, apiKey: 'k' }, request, signal: new AbortController().signal, callbacks: cb });
+		await runFull(cb);
 		expect(seen.errors).toEqual([]);
 		expect(seen.done).toBe(1);
 	});
