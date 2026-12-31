@@ -63,14 +63,23 @@ describe('InsightsView open/close lifecycle — body render cache', () => {
 
 	it('renders the empty state into the body on initial open', async () => {
 		const store = new InsightsStore();
-		const view = makeView(store, makeSettings({ autoRun: true }));
+		const settings = makeSettings({ autoRun: true });
+		const view = makeView(store, settings);
 
 		await view.onOpen();
 
 		const root = rootOf(view);
 		const empty = root.querySelector('.insights-empty');
 		expect(empty).not.toBeNull();
-		expect(empty?.textContent).toContain('insights will appear');
+		expect(empty?.textContent).toContain('Settings → Insights');
+		const generate = root.querySelector<HTMLButtonElement>('.insights-regen-btn')!;
+		expect(generate.disabled).toBe(true);
+		settings.apiKey = 'stub';
+		store.refresh();
+		expect(generate.disabled).toBe(false);
+		expect(root.querySelector('.insights-empty')?.textContent).toContain('Open a Markdown note');
+		store.clearForNote('draft.md');
+		expect(root.querySelector('.insights-empty')?.textContent).toContain('insights will appear');
 
 		await view.onClose();
 	});
@@ -206,6 +215,69 @@ describe('InsightsView open/close lifecycle — body render cache', () => {
 		root.querySelector<HTMLButtonElement>('.insights-empty button')!.click();
 		expect(root.querySelector('.insights-card')).not.toBeNull();
 		expect(filter.getAttribute('aria-pressed')).toBe('true');
+		await view.onClose();
+	});
+
+	it('keeps hidden results discoverable when the filters are collapsed', async () => {
+		const store = new InsightsStore();
+		store.replaceInsights([makeInsight(), makeInsight({ id: 'two', category: 'connection' })], 'draft.md', 'model', 'full');
+		const view = makeView(store, makeSettings());
+		await view.onOpen();
+		const root = rootOf(view);
+		const filter = root.querySelector<HTMLButtonElement>('.insights-chips [data-category="connection"]')!;
+		expect(filter.textContent).toContain('Connection · 1');
+		filter.click();
+		expect(root.querySelector('summary')?.textContent).toContain('1 hidden');
+		expect(root.querySelectorAll('.insights-card')).toHaveLength(1);
+		const reset = root.querySelector<HTMLButtonElement>('.insights-filter-row button')!;
+		expect(reset.hidden).toBe(false);
+		reset.click();
+		expect(reset.hidden).toBe(true);
+		expect(root.querySelector('summary')?.textContent).toBe('Guidance and filters');
+		expect(root.querySelectorAll('.insights-card')).toHaveLength(2);
+		await view.onClose();
+	});
+
+	it('stops a running generation without changing the auto-run preference', async () => {
+		const store = new InsightsStore();
+		const settings = makeSettings({ apiKey: 'test' });
+		const runner = { run: vi.fn(), abort: vi.fn(() => store.abortRun()) };
+		const view = new InsightsView({} as never, {
+			store, runner: runner as never, getSettings: () => settings, saveSettings: vi.fn(),
+		});
+		view.contentEl = makeElement();
+		store.startRun('draft.md', 'model', 'full');
+		await view.onOpen();
+		const button = rootOf(view).querySelector<HTMLButtonElement>('.insights-regen-btn')!;
+		expect(button.textContent).toBe('Stop');
+		button.click();
+		expect(runner.abort).toHaveBeenCalledOnce();
+		expect(runner.run).not.toHaveBeenCalled();
+		expect(settings.paused).toBe(false);
+		expect(button.textContent).toBe('Generate');
+		button.click();
+		expect(runner.run).toHaveBeenCalledWith({ force: true, reason: 'manual' });
+		await view.onClose();
+	});
+
+	it('keeps existing activity rows on updates and removes them when a new run starts', async () => {
+		const store = new InsightsStore();
+		const view = makeView(store, makeSettings({ showThinking: true }));
+		await view.onOpen();
+		store.startRun('draft.md', 'example', 'full');
+		store.pushThinkingStep({ kind: 'text', text: 'First', at: 1 });
+		const root = rootOf(view);
+		const list = root.querySelector<HTMLElement>('.insights-thinking-panel__list')!;
+		const first = list.firstElementChild;
+		store.pushThinkingStep({ kind: 'text', text: 'Second', at: 2 });
+		expect(list.firstElementChild).toBe(first);
+		expect(list.children.length).toBe(2);
+		const second = list.lastElementChild;
+		for (let n = 3; n <= 201; n++) store.pushThinkingStep({ kind: 'text', text: String(n), at: n });
+		expect(list.firstElementChild).toBe(second);
+		expect(list.children.length).toBe(200);
+		store.startRun('draft.md', 'example', 'full');
+		expect(root.querySelector('.insights-thinking-step')).toBeNull();
 		await view.onClose();
 	});
 });

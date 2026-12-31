@@ -24,15 +24,23 @@ If you installed the development build under `obsidian-insights`, disable it fir
 
 ## Using the sidebar
 
-Connect your provider under **Settings → Insights**, then write in a Markdown note. After a pause in typing, Insights reviews your changes and opens its sidebar when feedback is ready. Cards can challenge a claim, suggest another angle, or point to a relevant note. New installations have **Auto-run on edit** enabled. To turn automatic reviews off, open **Settings → Insights** and switch off **Auto-run on edit**, the first setting under **Automatic reviews**. Insights then sends nothing until you select **Generate** (or **Regenerate**) in the sidebar, run the **Regenerate for active note** command, or use **Auto-fix** on a card. To stop for a while instead, select **Pause** in the sidebar or run the **Toggle pause** command. Existing installations keep their saved preference.
+Connect your provider under **Settings → Insights**, then write in a Markdown note. After a pause in typing, Insights reviews your changes and opens its sidebar when feedback is ready. Cards can challenge a claim, suggest another angle, or point to a relevant note. New installations have **Auto-run on edit** enabled. To turn automatic reviews off, open **Settings → Insights** and switch off **Auto-run on edit**, the first setting under **Automatic reviews**. Insights then sends nothing until you select **Generate** (or **Regenerate**) in the sidebar, run the **Regenerate for active note** command, or ask for a fix using **Auto-fix** or **Preview with guidance**. To stop for a while instead, select **Pause** in the sidebar or run the **Toggle pause** command. Existing installations keep their saved preference.
 
-Expand **Guidance and filters** to steer the next run or choose which categories to display. A card’s citation opens its source. **Apply** makes the suggested edit, and **Auto-fix** asks the provider to generate one. Use the editor’s **Undo** command to revert an applied fix.
+Select **Stop** to cancel the current review. **Pause** turns off future automatic reviews until you resume them. Expand **Guidance and filters** to steer the next run or choose which categories to display. The summary shows how many insights are hidden. **Show all** restores every category.
+
+### Review a fix
+
+Select a card’s citation to see the source. For a suggested replacement in the current draft, choose **Preview** to compare the text or **Apply** to make the edit immediately.
+
+**Auto-fix** asks your provider to draft a replacement based on the latest text. Linked notes always use this option. To give instructions, select the arrow next to the fix and choose **Preview with guidance**. You can also press **Cmd+Enter** or **Ctrl+Enter** in the guidance box.
+
+Auto-fixes, guided edits and deletions always open a preview. Check the file path, line numbers and highlighted changes, then select **Apply fix** or **Cancel**. If the target lines change before you apply, Insights stops the edit. Regenerate to review the latest text. Use the editor’s **Undo** command to revert an applied fix.
 
 ![Writing guidance and category filters above example feedback on the draft](./docs/writing-guidance.png)
 
 ## Privacy
 
-The plugin sends data to the LLM provider configured in settings only during an insight run or an auto-fix. With **Auto-run on edit** enabled (the default for new installations), a pause in typing starts a run automatically. Switch it off under **Settings → Insights → Automatic reviews** to send only when you select **Generate**, run **Regenerate for active note**, or use **Auto-fix**.
+The plugin sends data to the LLM provider configured in settings only during an insight run or an auto-fix. With **Auto-run on edit** enabled (the default for new installations), a pause in typing starts a run automatically. Switch it off under **Settings → Insights → Automatic reviews** to send only when you select **Generate**, run **Regenerate for active note**, or request a fix using **Auto-fix** or **Preview with guidance**.
 
 A first or full review sends the active note's path, the cursor line, your guidance, enabled categories and per-category targets, and the note text up to **Max note characters per run** (default 24,000). For a longer draft it sends only the section around the cursor and the lines you edited since the last review, and the sidebar says so; very long lines are cut short, and the model is not given the rest of the draft through its tools. A follow-up review after edits sends the note's path, your guidance and enabled categories, the changed lines with three lines of context, plus each current insight's category, title, line range or linked note path, stale or drift flag, and the first 80 characters of the cited text.
 

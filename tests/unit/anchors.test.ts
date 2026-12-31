@@ -47,6 +47,11 @@ describe('findExactInLines', () => {
 		expect(findExactInLines(lines, 'dup', 6)).toEqual({ from: 7, to: 7 });
 	});
 
+	it('chooses the earlier match on a tie and handles a preferred line past the end', () => {
+		expect(findExactInLines(['same', 'x', 'same'], 'same', 2)).toEqual({ from: 1, to: 1 });
+		expect(findExactInLines(['same', 'x', 'same'], 'same', 999)).toEqual({ from: 3, to: 3 });
+	});
+
 	it('resolves a multi-line anchor', () => {
 		const lines = ['preamble', 'line one', 'line two', 'trailer'];
 		expect(findExactInLines(lines, 'line one\nline two', 1)).toEqual({ from: 2, to: 3 });

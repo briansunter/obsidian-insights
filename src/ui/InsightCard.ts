@@ -12,6 +12,7 @@ export interface InsightCardOptions {
 	app: App;
 	notePath: string | null;
 	parent: Component;
+	viewSignal?: AbortSignal;
 	getSettings: () => InsightsSettings;
 	onDismiss: (id: string) => void;
 	onApplied?: (id: string) => void;
@@ -31,10 +32,10 @@ export function renderInsightCard(container: HTMLElement, opts: InsightCardOptio
 
 	const meta = header.createDiv({ cls: 'insights-card__meta' });
 	if (insight.anchorDriftScore > 0.2 && !insight.stale) {
-		meta.createSpan({
+		card.createSpan({
 			cls: 'insights-card__drift',
-			text: `drift ${Math.round(insight.anchorDriftScore * 100)}%`,
-			attr: { title: 'cited text has changed since the insight was written' },
+			text: `${Math.round(insight.anchorDriftScore * 100)}% changed`,
+			attr: { title: 'The cited text has changed since this insight was written' },
 		});
 	}
 	meta.createSpan({
@@ -63,20 +64,21 @@ export function renderInsightCard(container: HTMLElement, opts: InsightCardOptio
 	const src = insight.source;
 	const path = src.kind === 'vault-note' ? src.path : notePath ?? preferredMarkdownView(app)?.file?.path;
 	const target = src.kind === 'vault-note' ? app.vault.getAbstractFileByPath(src.path) : null;
-	const available = !!path && (src.kind === 'current-note' || (target instanceof TFile && target.extension.toLowerCase() === 'md'));
-	const name = src.kind === 'current-note' ? 'this note' : src.path;
+	const available = !insight.stale && !!path && (src.kind === 'current-note' || (target instanceof TFile && target.extension.toLowerCase() === 'md'));
+	const name = src.kind === 'current-note' ? 'This note' : src.path;
 	const range = src.from === src.to ? `L${src.from}` : `L${src.from}–${src.to}`;
 	const citeBtn = actions.createEl('button', {
 		cls: 'insights-card__cite-btn',
-		text: available ? `↪ ${name} · ${range}` : `Source unavailable · ${name}`,
+		text: insight.stale ? 'Text changed · Regenerate to refresh' : available ? `${name} · ${range}` : `Source unavailable · ${name}`,
+		attr: { title: available ? `Show ${range} in ${path}` : name },
 	});
 	citeBtn.disabled = !available;
 	if (available && path) {
 		citeBtn.addEventListener('click', () => { void jumpToPath(app, path, src.from, src.to); });
 	}
 
-	const fixes = available && path && !insight.stale
-		? renderFixControls(card, actions, { insight, app, editPath: path, currentNotePath: notePath, getSettings, onApplied })
+	const fixes = available && path
+		? renderFixControls(card, actions, { insight, app, editPath: path, currentNotePath: notePath, getSettings, onApplied, viewSignal: opts.viewSignal })
 		: null;
 	return {
 		dispose() {

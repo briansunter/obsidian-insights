@@ -19,22 +19,25 @@ export function findExactInLines(
 	const anchorLines = anchor.split('\n');
 	const first = anchorLines[0];
 	if (first === undefined) return null;
-	const matches: number[] = [];
-	for (let i = 0; i <= lines.length - anchorLines.length; i++) {
-		if (lines[i] !== first) continue;
-		let allMatch = true;
+	const lastStart = lines.length - anchorLines.length;
+	if (lastStart < 0) return null;
+	const preferred = clamp(preferLine - 1, 0, lastStart);
+	const matches = (index: number) => {
+		if (lines[index] !== first) return false;
 		for (let k = 1; k < anchorLines.length; k++) {
-			if (lines[i + k] !== anchorLines[k]) {
-				allMatch = false;
-				break;
-			}
+			if (lines[index + k] !== anchorLines[k]) return false;
 		}
-		if (allMatch) matches.push(i + 1);
+		return true;
+	};
+	// Most anchors haven't moved. Search outwards, checking the earlier
+	// line first on ties, without building and sorting an array of matches.
+	for (let offset = 0; offset <= Math.max(preferred, lastStart - preferred); offset++) {
+		const left = preferred - offset;
+		const right = preferred + offset;
+		if (left >= 0 && matches(left)) return { from: left + 1, to: left + anchorLines.length };
+		if (offset > 0 && right <= lastStart && matches(right)) return { from: right + 1, to: right + anchorLines.length };
 	}
-	if (matches.length === 0) return null;
-	matches.sort((a, b) => Math.abs(a - preferLine) - Math.abs(b - preferLine));
-	const start = matches[0]!;
-	return { from: start, to: start + anchorLines.length - 1 };
+	return null;
 }
 
 /**

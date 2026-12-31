@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { App, TFile } from 'obsidian';
+import { App, TFile, MarkdownView } from 'obsidian';
 import { generateText } from 'ai';
 import { requestAutoFix } from '../../src/agent/autoFix';
 import { DEFAULT_SETTINGS } from '../../src/settings';
@@ -43,6 +43,19 @@ describe('auto-fix and frontmatter', () => {
 		vi.spyOn(app.vault, 'cachedRead').mockResolvedValue(note);
 		return app;
 	}
+
+	it('uses unsaved editor lines when preparing a linked fix', async () => {
+		const app = appWith();
+		const read = vi.spyOn(app.vault, 'cachedRead');
+		const view = new MarkdownView();
+		view.file = new TFile('fm.md');
+		view.editor.getValue = () => 'draft\nunsaved text';
+		(app.workspace as unknown as { setActiveView(view: MarkdownView): void }).setActiveView(view);
+		vi.mocked(generateText).mockResolvedValue({ text: 'new text', finishReason: 'stop' } as Awaited<ReturnType<typeof generateText>>);
+		const result = await requestAutoFix({ app, insight: insightAt(2, 2), notePath: 'fm.md', settings: DEFAULT_SETTINGS });
+		expect(result?.anchorText).toBe('unsaved text');
+		expect(read).not.toHaveBeenCalled();
+	});
 
 	it('refuses to send cited lines that are unshared frontmatter', async () => {
 		vi.mocked(generateText).mockClear();

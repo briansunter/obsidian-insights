@@ -13,6 +13,8 @@ export interface ApplyFixOptions {
 	anchorRange?: { from: number; to: number };
 	strictAnchor?: boolean;
 	signal?: AbortSignal;
+	/** A card removed while queued must never initiate navigation. */
+	queuedSignal?: AbortSignal;
 }
 
 export function applyFix(
@@ -22,7 +24,7 @@ export function applyFix(
 	opts: ApplyFixOptions = {},
 ): Promise<ApplyResult> {
 	const task = queue.then(() => {
-		if (opts.signal?.aborted) return cancelledResult();
+		if (opts.queuedSignal?.aborted) return cancelledResult();
 		return doApplyFix(app, notePath, fix, opts);
 	});
 	queue = task.catch(() => undefined);
@@ -56,18 +58,15 @@ async function doApplyFix(
 
 	const anchorText = opts.anchorText;
 	const anchorFrom = opts.anchorRange?.from ?? fix.from;
-	// Strict mode must fail closed: without anchor text there is nothing to
-	// verify, and the edit would replace lines by number alone.
-	if (opts.strictAnchor && anchorText === undefined) {
-		return { ok: false, reason: 'The cited text could not be verified. Generate a new fix.' };
-	}
-	if (opts.strictAnchor && !anchorText!.trim()) {
-		// Blank lines are indistinguishable. Only accept the original position.
-		if (!isValidCurrentNoteRange({ from, to }, lineCount)) return { ok: false, reason: 'The cited lines have changed.' };
+	if (opts.strictAnchor) {
+		// A preview authorizes exactly these lines. Never redirect an edit to
+		// another occurrence if the user changed the one they reviewed.
+		if (anchorText === undefined) return { ok: false, reason: 'The cited text could not be verified. Generate a new fix.' };
+		if (!isValidCurrentNoteRange({ from, to }, lineCount)) return { ok: false, reason: 'The cited lines have changed. Regenerate insights.' };
 		const actual = Array.from({ length: to - from + 1 }, (_, i) => editor.getLine(from - 1 + i)).join('\n');
-		if (actual !== anchorText) return { ok: false, reason: 'The cited lines have changed.' };
+		if (actual !== anchorText) return { ok: false, reason: 'The cited lines have changed. Regenerate insights.' };
 	} else if (anchorText?.trim()) {
-		const located = locateAnchor(editor, anchorText, anchorFrom, opts.strictAnchor === true);
+		const located = locateAnchor(editor, anchorText, anchorFrom);
 		if (!located) return { ok: false, reason: 'The cited text has changed. Generate a new fix.' };
 		const delta = located.from - anchorFrom;
 		from += delta;
@@ -83,22 +82,21 @@ async function doApplyFix(
 	if (opts.signal?.aborted) return cancelledResult();
 	editor.replaceRange(replacement, range.from, range.to);
 
-	const cursorLine = clamp(
-		from - 1 + Math.max(0, countReplacementLines(replacement) - 1),
-		0,
-		Math.max(0, editor.lineCount() - 1),
-	);
-	editor.setCursor({ line: cursorLine, ch: 0 });
-	editor.scrollIntoView(
-		{
-			from: { line: from - 1, ch: 0 },
-			to: { line: Math.max(from - 1, cursorLine), ch: 0 },
-		},
-		true,
-	);
-
-	// The edit is already committed. A focus error must not present it as retryable.
+	// A navigation error after the write must never present it as retryable.
 	try {
+		const cursorLine = clamp(
+			from - 1 + Math.max(0, countReplacementLines(replacement) - 1),
+			0,
+			Math.max(0, editor.lineCount() - 1),
+		);
+		editor.setCursor({ line: cursorLine, ch: 0 });
+		editor.scrollIntoView(
+			{
+				from: { line: Math.min(from - 1, cursorLine), ch: 0 },
+				to: { line: cursorLine, ch: 0 },
+			},
+			true,
+		);
 		await app.workspace.revealLeaf(view.leaf);
 	} catch (err) {
 		console.warn('[insights] could not reveal the edited note', err);
@@ -163,12 +161,10 @@ function locateAnchor(
 	editor: EditorLike,
 	anchorText: string,
 	preferLine: number,
-	strict: boolean,
 ): { from: number; to: number } | null {
 	const lineCount = editor.lineCount();
 	const lines = Array.from({ length: lineCount }, (_, i) => editor.getLine(i));
 	const exact = findExactInLines(lines, anchorText, preferLine);
 	if (exact) return exact;
-	if (strict) return null;
 	return findFuzzyInLines(lines, anchorText, preferLine, 0.4);
 }

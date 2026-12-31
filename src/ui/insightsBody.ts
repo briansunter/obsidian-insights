@@ -25,6 +25,7 @@ export class InsightsBody {
 	private cards = new Map<string, Card>();
 	private message: HTMLElement;
 	private notice: HTMLElement;
+	private readonly lifetime = new AbortController();
 
 	constructor(private root: HTMLElement, private actions: BodyActions) {
 		// Above the cards, so a "note was cut" notice is seen before the feedback.
@@ -58,7 +59,7 @@ export class InsightsBody {
 		if (!card || signature !== card.signature) {
 			if (card) this.remove(insight.id, card);
 			const handle = renderInsightCard(group, {
-				...this.actions, insight, notePath: path,
+				...this.actions, insight, notePath: path, viewSignal: this.lifetime.signal,
 				onDismiss: (id) => this.actions.onDismiss(id, path),
 				onApplied: (id) => this.actions.onDismiss(id, path),
 			});
@@ -97,6 +98,13 @@ export class InsightsBody {
 		} else if (state.status.kind === 'generating') {
 			const skeleton = empty.createDiv({ cls: 'insights-skeleton' });
 			for (let i = 0; i < 3; i++) skeleton.createDiv({ cls: 'insights-skeleton__line' });
+		} else if (!settings.apiKey.trim()) {
+			empty.createEl('strong', { text: 'Connect your provider' });
+			empty.createSpan({ text: 'Choose a provider and enter an API key in Settings → Insights.' });
+			empty.createSpan({ text: 'A review sends the draft and relevant note excerpts to that provider.' });
+		} else if (!state.notePath) {
+			empty.createEl('strong', { text: 'Open a Markdown note' });
+			empty.createSpan({ text: 'Select a draft to review it here.' });
 		} else {
 			empty.createEl('strong', { text: state.dismissedIds.size ? 'All insights dismissed' : 'No insights yet' });
 			empty.createSpan({ text: settings.autoRun && !settings.paused
@@ -112,6 +120,7 @@ export class InsightsBody {
 	}
 
 	dispose(): void {
+		this.lifetime.abort();
 		for (const [id, card] of this.cards) this.remove(id, card);
 	}
 }

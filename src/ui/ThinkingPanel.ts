@@ -1,5 +1,9 @@
 import type { ThinkingStep } from '../types';
 
+// Store updates append immutable steps and trim the oldest entries at the cap.
+// Keep rendered rows and the reader's scroll position across these updates.
+const renderedSteps = new WeakMap<HTMLElement, ThinkingStep[]>();
+
 export function renderThinkingPanel(
 	container: HTMLElement,
 	state: { steps: ThinkingStep[]; expanded: boolean; busy: boolean },
@@ -21,11 +25,18 @@ export function renderThinkingPanel(
 	header.setAttribute('aria-expanded', String(state.expanded));
 	header.firstElementChild!.textContent = state.expanded ? '▾' : '▸';
 	header.lastElementChild!.textContent = buildHeaderLabel(state.steps, state.busy, state.steps[state.steps.length - 1]);
-	container.querySelector('.insights-thinking-panel__list')?.remove();
-	if (!state.expanded) return;
+	let list = container.querySelector<HTMLElement>('.insights-thinking-panel__list');
+	if (!state.expanded) {
+		list?.remove();
+		return;
+	}
 
-	const list = container.createDiv({ cls: 'insights-thinking-panel__list' });
+	list ??= container.createDiv({ cls: 'insights-thinking-panel__list' });
+	const previous = renderedSteps.get(list);
+	if (previous === state.steps) return;
+	renderedSteps.set(list, state.steps);
 	if (state.steps.length === 0) {
+		list.empty();
 		list.createDiv({
 			cls: 'insights-thinking-panel__empty',
 			text: 'No agent activity yet for this run.',
@@ -33,9 +44,17 @@ export function renderThinkingPanel(
 		return;
 	}
 
-	for (const step of state.steps) {
-		renderStep(list, step);
+	const follow = list.scrollHeight - list.scrollTop - list.clientHeight <= 4;
+	const first = previous?.indexOf(state.steps[0]!) ?? -1;
+	let kept = 0;
+	if (previous && first >= 0 && previous.slice(first).every((step, i) => step === state.steps[i])) {
+		for (let i = 0; i < first; i++) list.firstElementChild?.remove();
+		kept = previous.length - first;
+	} else {
+		list.empty();
 	}
+	for (let i = kept; i < state.steps.length; i++) renderStep(list, state.steps[i]!);
+	if (follow && state.busy) list.scrollTop = list.scrollHeight;
 }
 
 function buildHeaderLabel(steps: ThinkingStep[], busy: boolean, last?: ThinkingStep): string {

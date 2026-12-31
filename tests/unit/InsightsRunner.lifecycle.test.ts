@@ -78,6 +78,7 @@ describe('InsightsRunner currentController cleanup after an agent rejection', ()
 
 		// The run's controller must not survive the rejection.
 		expect(internals(runner).currentController).toBeNull();
+		expect(store.getState().status.kind).toBe('error');
 	});
 
 	it('does not clear a newer run controller when an older run rejects', async () => {
@@ -107,5 +108,33 @@ describe('InsightsRunner currentController cleanup after an agent rejection', ()
 		await expect(runner.run({ force: true })).rejects.toThrow('boom');
 
 		expect(internals(runner).currentController).toBe(newer);
+	});
+});
+
+describe('InsightsRunner manual stop', () => {
+	it('updates status immediately and ignores callbacks that arrive after the abort', async () => {
+		const app = new App();
+		const store = new InsightsStore();
+		const runner = new InsightsRunner({ app, store, getSettings: makeSettings });
+		(app.workspace as unknown as MockWorkspace).setActiveView(makeMarkdownView('active.md', 'draft'));
+		let resolve!: () => void;
+		const done = new Promise<void>((finish) => { resolve = finish; });
+		internals(runner).agent = {
+			run: async (options) => {
+				await done;
+				const { callbacks } = options as { callbacks: { onError(err: Error): void; onDone(): void } };
+				callbacks.onError(new Error('late'));
+				callbacks.onDone();
+			},
+		};
+		const run = runner.run({ force: true });
+		const signal = internals(runner).currentController?.signal;
+		expect(store.getState().status.kind).toBe('generating');
+		runner.abort();
+		expect(signal?.aborted).toBe(true);
+		expect(store.getState().status.kind).toBe('aborted');
+		resolve();
+		await run;
+		expect(store.getState().status.kind).toBe('aborted');
 	});
 });

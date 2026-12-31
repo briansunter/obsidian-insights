@@ -37,6 +37,8 @@ export class InsightsView extends ItemView {
 	private body!: InsightsBody;
 	private footerEl!: HTMLElement;
 	private chipsEl!: HTMLElement;
+	private filterSummary!: HTMLElement;
+	private resetBtn!: HTMLButtonElement;
 	private guidanceEl!: HTMLTextAreaElement;
 	private regenBtn!: HTMLButtonElement;
 	private pauseBtn!: HTMLButtonElement;
@@ -83,10 +85,7 @@ export class InsightsView extends ItemView {
 		this.body = new InsightsBody(root.createDiv({ cls: 'insights-body' }), {
 			app: this.app, parent: this, getSettings: this.deps.getSettings,
 			onDismiss: (id, path) => this.deps.store.dismissInsight(id, path),
-			resetFilters: () => {
-				for (const category of ALL_CATEGORIES) this.filter[category] = true;
-				this.updateFilters();
-			},
+			resetFilters: () => this.resetFilters(),
 		});
 		this.footerEl = root.createDiv({ cls: 'insights-footer' });
 		this.lastBodySig = '';
@@ -126,12 +125,16 @@ export class InsightsView extends ItemView {
 			text: 'Generate',
 		});
 		this.regenBtn.addEventListener('click', () => {
+			if (this.deps.store.getState().status.kind === 'generating') {
+				this.deps.runner.abort();
+				return;
+			}
 			this.debouncedSaveGuidance.flush();
 			void this.deps.runner.run({ force: true, reason: 'manual' });
 		});
 
 		const options = header.createEl('details', { cls: 'insights-options' });
-		options.createEl('summary', { text: 'Guidance and filters' });
+		this.filterSummary = options.createEl('summary');
 		const guidanceWrap = options.createDiv({ cls: 'insights-guidance' });
 		const guidanceLabel = guidanceWrap.createEl('label', { text: 'Writing guidance', cls: 'insights-guidance-label' });
 		this.guidanceEl = guidanceLabel.createEl('textarea', {
@@ -147,6 +150,13 @@ export class InsightsView extends ItemView {
 			this.debouncedSaveGuidance(this.guidanceEl.value);
 		});
 
+		const filterRow = options.createDiv({ cls: 'insights-filter-row' });
+		filterRow.createSpan({ text: 'Show categories' });
+		this.resetBtn = filterRow.createEl('button', { text: 'Show all' });
+		this.resetBtn.onclick = () => {
+			this.resetFilters();
+			this.filterSummary.focus();
+		};
 		this.chipsEl = options.createDiv({ cls: 'insights-chips' });
 		for (const category of ALL_CATEGORIES) {
 			const chip = this.chipsEl.createEl('button', {
@@ -157,16 +167,28 @@ export class InsightsView extends ItemView {
 			chip.setAttribute('aria-pressed', String(this.filter[category]));
 			chip.addEventListener('click', () => {
 				this.filter[category] = !this.filter[category];
-				this.updateFilters();
+				this.renderBodyIfChanged(this.deps.store.getState());
 			});
 		}
 	}
 
-	private updateFilters(): void {
-		for (const chip of Array.from(this.chipsEl.querySelectorAll('button'))) {
-			chip.setAttribute('aria-pressed', String(this.filter[chip.dataset.category as InsightCategory]));
-		}
+	private resetFilters(): void {
+		for (const category of ALL_CATEGORIES) this.filter[category] = true;
 		this.renderBodyIfChanged(this.deps.store.getState());
+	}
+
+	private renderFilters({ insights }: InsightsState): void {
+		let hidden = 0;
+		for (const chip of Array.from(this.chipsEl.querySelectorAll('button'))) {
+			const category = chip.dataset.category as InsightCategory;
+			const count = insights.filter((i) => i.category === category).length;
+			chip.setAttribute('aria-pressed', String(this.filter[category]));
+			chip.setText(CATEGORY_LABELS[category] + (count ? ` · ${count}` : ''));
+			if (!this.filter[category]) hidden += count;
+		}
+		this.resetBtn.hidden = ALL_CATEGORIES.every((category) => this.filter[category]);
+		const suffix = this.resetBtn.hidden ? '' : hidden ? ` · ${hidden} hidden` : ' · Filtered';
+		this.filterSummary.setText('Guidance and filters' + suffix);
 	}
 
 	private render(state: InsightsState): void {
@@ -179,27 +201,35 @@ export class InsightsView extends ItemView {
 	}
 
 	private renderStatus(state: InsightsState): void {
-		const paused = this.deps.getSettings().paused;
+		const { paused, apiKey, autoRun } = this.deps.getSettings();
 		const name = state.notePath?.split('/').pop()?.replace(/\.md$/i, '');
 		this.noteEl.setText(name || 'Insights');
 		this.noteEl.title = state.notePath ?? '';
 		const status = state.status;
 		const labels = { idle: 'Ready', generating: 'Generating…', error: 'Generation failed', aborted: 'Cancelled' };
-		const label = status.kind === 'idle' && paused ? 'Auto-run paused' : labels[status.kind];
+		let label = labels[status.kind];
+		if (status.kind === 'idle') {
+			if (!apiKey.trim()) label = 'Setup needed';
+			else if (!state.notePath) label = 'No note open';
+			else if (autoRun && paused) label = 'Auto-run paused';
+		}
 		if (this.statusEl.textContent !== label) this.statusEl.setText(label);
 		this.statusEl.dataset.status = status.kind;
 
 		const isGenerating = state.status.kind === 'generating';
 		const hasInsights = state.insights.length > 0;
-		this.regenBtn.setText(isGenerating ? 'Generating…' : hasInsights ? 'Regenerate' : 'Generate');
-		this.regenBtn.disabled = isGenerating;
+		this.regenBtn.setText(isGenerating ? 'Stop' : hasInsights ? 'Regenerate' : 'Generate');
+		this.regenBtn.disabled = !isGenerating && !apiKey.trim();
+		this.regenBtn.title = isGenerating ? 'Stop the current run'
+			: this.regenBtn.disabled ? 'Add an API key in Settings → Insights' : 'Review the open note';
+		this.regenBtn.toggleClass('mod-cta', !isGenerating);
 
-		this.pauseBtn.hidden = !this.deps.getSettings().autoRun;
+		this.pauseBtn.hidden = !autoRun;
 		this.pauseBtn.setText(paused ? 'Resume' : 'Pause');
 		this.pauseBtn.toggleClass('is-paused', paused);
 		this.pauseBtn.setAttr(
 			'aria-label',
-			paused ? 'Resume insight generation' : 'Pause insight generation',
+			paused ? 'Resume auto-run on edit' : 'Pause auto-run on edit',
 		);
 	}
 
@@ -223,6 +253,7 @@ export class InsightsView extends ItemView {
 		const sig = buildBodySignature(state, this.filter, this.deps.getSettings());
 		if (sig === this.lastBodySig) return;
 		this.lastBodySig = sig;
+		this.renderFilters(state);
 		this.body.render(state, this.filter);
 		this.scheduleTransientFlagClear(state);
 	}

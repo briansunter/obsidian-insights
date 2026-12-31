@@ -20,8 +20,8 @@ export function decideRunMode(opts: RunModeOptions): RunModeDecision {
 	const { text, snapshot, reanchored, settings, force } = opts;
 
 	if (force) return { mode: 'full', reason: 'manual regenerate' };
-	if (!snapshot || !reanchored) return { mode: 'full', reason: 'first run for this note' };
-	if (!settings.incrementalEnabled) return { mode: 'full', reason: 'incremental disabled in settings' };
+	if (!snapshot) return { mode: 'full', reason: 'first run for this note' };
+	if (!settings.incrementalEnabled || !reanchored) return { mode: 'full', reason: 'incremental disabled in settings' };
 
 	const totalCurrent = reanchored.insights.filter((i) => i.source.kind === 'current-note').length;
 	const staleFraction = totalCurrent > 0 ? reanchored.staleIds.size / totalCurrent : 0;

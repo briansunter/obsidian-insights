@@ -43,7 +43,7 @@ export async function requestAutoFix(deps: AutoFixDeps): Promise<AutoFixResult |
 	if (!(file instanceof TFile)) return null;
 	const text = view ? view.editor.getValue() : await app.vault.cachedRead(file);
 	throwIfAborted(signal);
-	const lines = text.split('\n');
+	const lines = normalizeLineEndings(text).split('\n');
 
 	const located = locateRange(lines, insight);
 	if (!located) {
@@ -132,13 +132,13 @@ export async function requestAutoFix(deps: AutoFixDeps): Promise<AutoFixResult |
 	}
 
 	throwIfAborted(signal);
-	const newText = stripCodeFences(raw);
+	const newText = stripCodeFences(normalizeLineEndings(raw));
 	if (newText.length === 0 && currentContent.length > 0) {
 		console.warn('[insights] auto-fix: model returned empty for non-empty range');
 		return null;
 	}
 
-	if (normalizeLineEndings(newText) === normalizeLineEndings(currentContent)) {
+	if (newText === currentContent) {
 		console.warn('[insights] auto-fix: model output identical to input — fix already applied or model declined');
 		return null;
 	}

@@ -259,6 +259,7 @@ describe('renderInsightCard (browser/jsdom)', () => {
 		renderInsightCard(container, {
 			insight: makeInsight({
 				fix: { from: 2, to: 2, newText: 'corrected text', description: 'Fix typo' },
+				fixAnchorText: 'original text',
 			}),
 			app: makeApp(),
 			notePath: 'notes/test.md',

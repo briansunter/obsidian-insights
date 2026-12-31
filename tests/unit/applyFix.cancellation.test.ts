@@ -74,4 +74,34 @@ describe('applyFix cancellation', () => {
 		expect((await applyFix(app, 'draft.md', { from, to, newText: 'new' }, { strictAnchor: true, anchorText: anchor })).ok).toBe(false);
 		expect(replace).not.toHaveBeenCalled();
 	});
+
+	it('never redirects a reviewed edit to another occurrence of the original text', async () => {
+		const app = new App();
+		const view = new MarkdownView();
+		view.file = new TFile('draft.md');
+		(app.workspace as unknown as { setActiveView(v: MarkdownView): void }).setActiveView(view);
+		Object.assign(view, { getState: () => ({ mode: 'source' }) });
+		const getLine = vi.fn((index: number) => index === 0 ? 'edited' : 'original');
+		Object.assign(view.editor, { lineCount: () => 9000, getLine });
+		const replace = vi.spyOn(view.editor, 'replaceRange');
+		const result = await applyFix(app, 'draft.md', fix, { strictAnchor: true, anchorText: 'original' });
+		expect(result.ok).toBe(false);
+		expect(replace).not.toHaveBeenCalled();
+		expect(getLine).toHaveBeenCalledOnce();
+	});
+
+	it('reports success after a committed edit even if cursor positioning fails', async () => {
+		const app = new App();
+		const view = new MarkdownView();
+		view.file = new TFile('draft.md');
+		(app.workspace as unknown as { setActiveView(v: MarkdownView): void }).setActiveView(view);
+		Object.assign(view, { getState: () => ({ mode: 'source' }) });
+		Object.assign(view.editor, {
+			lineCount: () => 1, getLine: () => 'original', setCursor: () => { throw new Error('view closed'); },
+		});
+		const replace = vi.spyOn(view.editor, 'replaceRange');
+		const result = await applyFix(app, 'draft.md', fix, { strictAnchor: true, anchorText: 'original' });
+		expect(result.ok).toBe(true);
+		expect(replace).toHaveBeenCalledOnce();
+	});
 });

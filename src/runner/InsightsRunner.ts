@@ -140,7 +140,7 @@ export class InsightsRunner {
 		const guidance = settings.defaultGuidance ?? '';
 		const snapshot = this.snapshotByPath.get(file.path) ?? null;
 
-		const reanchored: ReanchorResult | null = snapshot
+		const reanchored: ReanchorResult | null = snapshot && !force && settings.incrementalEnabled
 			? reanchor(snapshot.insights, text, { driftThreshold: settings.driftThreshold })
 			: null;
 
@@ -284,13 +284,6 @@ export class InsightsRunner {
 			},
 		};
 
-		// The controller is cleared in a finally so an unexpected agent rejection
-		// cannot leave a stale currentController pinned on the runner (the next run
-		// would then abort() a dead controller). Error propagation is unchanged:
-		// finally adds no catch, so a rejection still surfaces from run(). The
-		// guard clears only when this.currentController is still this run's
-		// controller, so a newer run that superseded it during the await is never
-		// cleared — exactly the same condition as the prior happy-path clear.
 		try {
 			if (decision.mode === 'full') {
 				await this.agent.run({
@@ -318,6 +311,11 @@ export class InsightsRunner {
 					callbacks,
 				});
 			}
+		} catch (err) {
+			if (this.currentController === controller && !controller.signal.aborted) {
+				this.failRun('Generation stopped unexpectedly. Try again.', force);
+			}
+			throw err;
 		} finally {
 			window.clearTimeout(timer);
 			const stillCurrent = this.currentController === controller;
@@ -359,8 +357,11 @@ export class InsightsRunner {
 
 	abort(): void {
 		this.abortEpoch++;
-		this.currentController?.abort();
+		const controller = this.currentController;
+		if (!controller) return;
 		this.currentController = null;
+		controller.abort();
+		if (this.deps.store.getState().status.kind === 'generating') this.deps.store.abortRun();
 	}
 
 	/**
